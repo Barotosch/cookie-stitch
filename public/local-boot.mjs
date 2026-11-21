@@ -1,21 +1,23 @@
-import {LocalProjects,validateProject,MAX_FILE_BYTES} from './local-project.mjs?v=0.3.3';
-import {Progress} from './progress.mjs?v=0.3.3';
-import {availableRules} from './achievements.mjs?v=0.3.3';
-import {ProjectStore} from './project-store.mjs?v=0.3.3';
+import {LocalProjects,validateProject,MAX_FILE_BYTES} from './local-project.mjs?v=0.3.5';
+import {Progress} from './progress.mjs?v=0.3.5';
+import {availableRules} from './achievements.mjs?v=0.3.5';
+import {ProjectStore} from './project-store.mjs?v=0.3.5';
 
-export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.3.3';
-import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.3.3';
+export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.3.5';
+import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.3.5';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
-let beforeLeave;
+let beforeLeave,deleteFromWorkspace;
+let deleteTarget;
 let busy=false;
 let listGeneration=0;
 
 export async function loadLocalProject(){
  const record=await projects.load();
- return record?validateProject(record.pkg):null;
+ return record?{pkg:validateProject(record.pkg),instance:record.instance}:null;
 }
+export const isProjectInstalled=(id,instance)=>projects.isInstalled(id,instance);
 function image(data){
  return new Promise((resolve,reject)=>{
   const img=new Image();
@@ -35,7 +37,10 @@ export async function importProjectFile(file,prepareSwitch){
 }
 function setBusy(value){
  busy=value;
- for(const button of $('projectsDialog').querySelectorAll('button'))button.disabled=value;
+ for(const button of $('projectsDialog').querySelectorAll('button')){
+  if(value)button.dataset.previouslyDisabled=String(button.disabled);
+  button.disabled=value||button.dataset.previouslyDisabled==='true';
+ }
  $('chooseProject').disabled=value;
 }
 async function changeProject(action){
@@ -61,13 +66,17 @@ function progressSummary(pkg){
  }catch{return {stitches:t('checkProgress'),achievements:null};}
 }
 function projectListRecord(record){
+ if(record.deleting){
+  const title=typeof record.title==='string'?record.title:t('damagedProject');
+  return {id:record.id,instance:record.instance,invalid:true,deleting:true,pkg:{pattern:{title}},summary:{stitches:t('projectDeletePending'),achievements:null}};
+ }
  try{
   const pkg=validateProject(record.pkg);
   const {title,width,height}=pkg.pattern;
-  return {id:record.id,pkg:{pattern:{title,width,height},overview:pkg.overview},summary:progressSummary(pkg)};
+  return {id:record.id,instance:record.instance,pkg:{pattern:{title,width,height},overview:pkg.overview},summary:progressSummary(pkg)};
  }catch{
   const title=typeof record?.pkg?.pattern?.title==='string'?record.pkg.pattern.title:t('damagedProject');
-  return {id:record?.id,invalid:true,pkg:{pattern:{title}},summary:{stitches:t('damagedLibraryPattern'),achievements:null}};
+  return {id:record?.id,instance:record?.instance,invalid:true,pkg:{pattern:{title}},summary:{stitches:t('damagedLibraryPattern'),achievements:null}};
  }
 }
 function projectRow(record,activeId){
@@ -122,13 +131,27 @@ function projectRow(record,activeId){
    location.reload();
   });
  };
- li.append(button);
+ const remove=document.createElement('button');
+ remove.type='button';
+ remove.className='project-delete';
+ remove.textContent=t(record.deleting?'retryDelete':'deleteProject');
+ remove.setAttribute('aria-label',t('deleteProjectNamed',{title:pkg.pattern.title}));
+ remove.onclick=()=>{
+  if(busy||$('deleteProjectDialog').open)return;
+  deleteTarget={id,instance:record.instance,row:li,current};
+  $('deleteProjectMessage').textContent=t('deleteProjectMessage',{title:pkg.pattern.title});
+  $('deleteProjectError').textContent='';
+  $('deleteProjectDialog').showModal();
+ };
+ li.className='project-row';
+ li.append(button,remove);
  return li;
 }
-export async function openProjectList({activeId,beforeLeave:prepareSwitch}={}){
+export async function openProjectList({activeId,beforeLeave:prepareSwitch,deleteCurrent}={}){
  const dialog=$('projectsDialog');
  if(dialog.open||busy)return;
  beforeLeave=prepareSwitch;
+ deleteFromWorkspace=deleteCurrent;
  const generation=++listGeneration;
  $('projectList').replaceChildren();
  $('projectListError').textContent='';
@@ -147,6 +170,44 @@ export async function openProjectList({activeId,beforeLeave:prepareSwitch}={}){
   }
  }
 }
+async function removeProject(id,instance){
+ if(typeof id!=='string'||!/^[-a-zA-Z0-9_]{1,120}$/.test(id))throw new AppError('projectDeleteFailed');
+ const remove=store=>projects.remove(id,instance,()=>store.removeProgress());
+ if(deleteFromWorkspace?.id===id)return deleteFromWorkspace.run(remove);
+ const store=new ProjectStore(localStorage,{id},{requireLock:true});
+ try{
+  if(!await store.acquireWriteLock())throw new AppError('projectDeleteLocked');
+  await remove(store);
+ }finally{store.releaseWriteLock();}
+}
+
+const deleteDialog=$('deleteProjectDialog');
+const confirmDelete=$('confirmDeleteProject');
+const cancelDelete=$('cancelDeleteProject');
+cancelDelete.onclick=()=>deleteDialog.close();
+deleteDialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
+deleteDialog.addEventListener('close',()=>{if(!deleteDialog.open)deleteTarget=null;});
+confirmDelete.onclick=async()=>{
+ if(busy||!deleteTarget||!deleteDialog.open)return;
+ const {id,instance,row,current}=deleteTarget;
+ setBusy(true);
+ confirmDelete.disabled=cancelDelete.disabled=true;
+ $('deleteProjectError').textContent='';
+ try{
+  await removeProject(id,instance);
+  if(current){location.reload();return;}
+  deleteDialog.close();
+  row.remove();
+  $('projectListStatus').textContent=$('projectList').childElementCount?t('projectDeleted'):t('emptyLibrary');
+ }catch(error){
+  $('deleteProjectError').textContent=errorText(error,'projectDeleteFailed');
+ }finally{
+  setBusy(false);
+  confirmDelete.disabled=cancelDelete.disabled=false;
+  if(!deleteDialog.open)$('addProjectFile').focus();
+ }
+};
+
 $('projectsDialog').addEventListener('cancel',event=>{if(busy)event.preventDefault();});
 $('addProjectFile').onclick=()=>$('localFile').click();
 $('localFile').onchange=event=>{

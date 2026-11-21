@@ -1,14 +1,14 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.3.3';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.3.3';
-import {Progress,supplementProgress} from './progress.mjs?v=0.3.3';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.3.3';
-import {loadLocalProject,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.3.3';
-import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.3.3';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.3.5';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.3.5';
+import {Progress,supplementProgress} from './progress.mjs?v=0.3.5';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.3.5';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.3.5';
+import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.3.5';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
-let currentPackage, projectStore, pattern, progress, symbols, overview, key, selected=0, mode='pan', isolate=true;
-let view={size:22,x:38,y:45}, cw=0,ch=0, frame=0, saveTimer, toastTimer, restoredBackup, stale=false, recoveryNeeded=false;
+let currentPackage, projectInstance, projectStore, pattern, progress, symbols, overview, key, selected=0, mode='pan', isolate=true;
+let view={size:22,x:38,y:45}, cw=0,ch=0, frame=0, saveTimer, toastTimer, restoredBackup, stale=false, recoveryNeeded=false, workspaceDeleting=false;
 const canvas=$('chart'),ctx=canvas.getContext('2d'),mini=$('minimap'),mctx=mini.getContext('2d');
 let achievementTimer,celebrations,celebrationReveal=0;
 function updateCollection(){const revealed=progress.achievements.discovered;$('focusCollection').hidden=!revealed;const brand=document.querySelector('.brand');brand.classList.toggle('collection-ready',revealed);if(revealed){brand.setAttribute('role','button');brand.setAttribute('tabindex','0');brand.setAttribute('aria-label',t('collectionOpen'));}else{brand.removeAttribute('role');brand.removeAttribute('tabindex');brand.setAttribute('aria-label','Cookie Stitch');}}
@@ -67,6 +67,28 @@ function saveBeforeProjectChange(){
  clearTimeout(saveTimer);
  save();
  if(!$('storageWarning').hidden)throw new AppError('saveBeforeSwitch');
+}
+async function deleteCurrentProject(remove){
+ if(pointers.size||progress.pending)throw new AppError('finishMarking');
+ if(!projectStore.lockHeld)throw new AppError('projectDeleteLocked');
+ const wasStale=stale,neededRecovery=recoveryNeeded;
+ // Stop this workspace from saving again, including during pagehide.
+ clearTimeout(saveTimer);
+ stale=workspaceDeleting=true;
+ recoveryNeeded=false;
+ $('saveStatus').textContent=t('pleaseReload');
+ updateUI();
+ try{await remove(projectStore);}
+ catch(error){
+  if(await isProjectInstalled(pattern.id,projectInstance).catch(()=>false)
+    && projectStore.lockHeld && localStorage.getItem(key)===projectStore.expectedRaw){
+   stale=wasStale;
+   recoveryNeeded=neededRecovery;
+   if(!stale)queueSave();
+   updateUI();
+  }
+  throw error;
+ }finally{workspaceDeleting=false;}
 }
 function applyView(v){
  if(Number.isFinite(v.size)&&v.size>=.5&&v.size<=64)view.size=v.size;
@@ -251,7 +273,7 @@ function bind(){
  $('menuButton').onclick=()=>showProjectMenu($('projectMenu').hidden);
  bindLanguage('projectLanguage',saveBeforeProjectChange);
  document.addEventListener('click',e=>{if(!$('projectMenu').contains(e.target)&&!$('menuButton').contains(e.target))showProjectMenu(false);});
- $('openLocalProject').onclick=()=>{openProjectList({activeId:pattern.id,beforeLeave:saveBeforeProjectChange});showProjectMenu(false);};
+ $('openLocalProject').onclick=()=>{openProjectList({activeId:pattern.id,beforeLeave:saveBeforeProjectChange,deleteCurrent:{id:pattern.id,run:deleteCurrentProject}});showProjectMenu(false);};
  $('restoreButton').onclick=()=>{showProjectMenu(false);$('restoreInput').click();};
  $('restoreInput').onchange=async()=>{const f=$('restoreInput').files[0];$('restoreInput').value='';if(!f)return;try{if(f.size>MAX_FILE_BYTES)throw new AppError('restoreTooBig');const incoming=parseJson(await f.text());if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))throw new AppError('invalidBackup');const d=incoming.app==='cookie-stitch-project'?incoming.progress:incoming;const validator=new Progress(pattern);const safeView=validator.restore(d);restoredBackup={...d,view:safeView};$('restoreSummary').textContent=t('restoreSummary',{done:fmt(d.done.length),parked:fmt(d.parked?.length||0)});$('restoreDialog').showModal();}catch(e){info(t('restoreFailed'),'<p></p>');$('dialogContent').querySelector('p').textContent=errorText(e);}};
  $('cancelRestore').onclick=()=>$('restoreDialog').close();
@@ -259,10 +281,29 @@ function bind(){
  $('confirmRestore').onclick=()=>{if(!restoredBackup)return;if(stale&&!recoveryNeeded){toast(t('reloadFirst'));return;}if(pointers.size)return;try{const merged=new Progress(pattern);merged.restore(progress.backup(snapshotView()));merged.restore(restoredBackup);const next=merged.backup(restoredBackup.view);projectStore.save({...next,localProject:true},{replaceCorrupt:recoveryNeeded});applyView(progress.restore(next));stale=false;recoveryNeeded=false;updateUI();updateCollection();clampView();requestDraw();queueSave();$('restoreDialog').close();toast(t('restored'));restoredBackup=null;}catch(e){toast(errorText(e));}};
  $('paletteToggle').onclick=()=>{const open=$('sidebar').classList.toggle('open');$('paletteToggle').setAttribute('aria-expanded',String(open));};
  document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||document.querySelector('dialog[open]'))return;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();changeHistory(e.shiftKey?'redo':'undo');}if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();setFocused(!focused);}if(e.key==='Escape'){if(!$('projectMenu').hidden)$('menuButton').focus();if(focused)setFocused(false);$('sidebar').classList.remove('open');$('paletteToggle').setAttribute('aria-expanded','false');showProjectMenu(false);}});
- window.addEventListener('pagehide',()=>{celebrations?.dismiss();if(progress.pending)progress.cancel();clearTimeout(saveTimer);save();projectStore.releaseWriteLock();});
- window.addEventListener('pageshow',async event=>{if(!event.persisted)return;stale=true;try{const acquired=await projectStore.acquireWriteLock();stale=!acquired||localStorage.getItem(key)!==projectStore.expectedRaw;}catch{}if(stale){$('saveStatus').textContent=t('pleaseReload');$('saveStatus').classList.add('error');}updateUI();});
+ window.addEventListener('pagehide',()=>{celebrations?.dismiss();if(progress.pending)progress.cancel();clearTimeout(saveTimer);save();if(!workspaceDeleting)projectStore.releaseWriteLock();});
+ window.addEventListener('pageshow',async event=>{
+  if(!event.persisted||workspaceDeleting)return;
+  const neededRecovery=recoveryNeeded;
+  stale=true;
+  recoveryNeeded=false;
+  try{
+   const acquired=await projectStore.acquireWriteLock();
+   const sameProject=acquired&&await isProjectInstalled(pattern.id,projectInstance);
+   if(sameProject&&localStorage.getItem(key)===projectStore.expectedRaw){
+    stale=neededRecovery;
+    recoveryNeeded=neededRecovery;
+   }
+  }catch{}
+  if(stale){
+   if(!recoveryNeeded)projectStore.releaseWriteLock();
+   $('saveStatus').textContent=t('pleaseReload');
+   $('saveStatus').classList.add('error');
+  }
+  updateUI();
+ });
  document.addEventListener('visibilitychange',()=>{if(document.hidden){celebrations?.dismiss();if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save();}});
- window.addEventListener('storage',e=>{if(e.key===key||e.key===null){celebrations?.dismiss();clearTimeout(saveTimer);stale=true;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
+ window.addEventListener('storage',e=>{if(e.key===key||e.key===null){celebrations?.dismiss();clearTimeout(saveTimer);stale=true;recoveryNeeded=false;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
 }
 async function cookieWelcome(){
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -303,8 +344,18 @@ async function start(){
  $('continueProject').hidden=true;
  $('localError').textContent='';
  try{
- currentPackage=await loadLocalProject();
- if(!currentPackage){$('importPanel').hidden=false;$('loading').hidden=true;return;}
+ const installed=await loadLocalProject();
+ if(!installed){
+  $('welcomeProject').hidden=true;
+  $('welcomeIntro').hidden=false;
+  $('chooseProject').onclick=()=>openProjectList();
+  $('chooseProject').classList.remove('welcome-secondary');
+  $('importPanel').hidden=false;
+  $('loading').hidden=true;
+  return;
+ }
+ currentPackage=installed.pkg;
+ projectInstance=installed.instance;
  pattern=currentPackage.pattern;
  $('chooseProject').onclick=()=>openProjectList({activeId:pattern.id});
  // The welcome screen only reads saved progress. Opening the workspace re-reads it.
@@ -347,6 +398,7 @@ async function start(){
  projectStore=new ProjectStore(localStorage,pattern,{requireLock:true});progress=new Progress(pattern);key=projectStore.key;selected=0;
  let restoreError=null,comparisonReset=false,lockError=null;
  try{if(!await projectStore.acquireWriteLock())throw new AppError('lockedElsewhere');}catch(error){lockError=error;stale=true;}
+ if(!await isProjectInstalled(pattern.id,projectInstance))throw new AppError('projectDeleteChanged');
  try{
   const raw=projectStore.read();
   comparisonReset=raw===null;
@@ -368,6 +420,7 @@ async function start(){
 
  }catch(error){
   projectStore?.releaseWriteLock();
+  stale=false;recoveryNeeded=false;
   $('localError').textContent=errorText(error,'failedStart');
   $('importPanel').hidden=false;
   const retry=$('continueProject');

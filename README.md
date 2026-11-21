@@ -23,6 +23,8 @@ To use your own pattern, you need a prepared Cookie Stitch project file. Direct 
 
 Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Export backups to Files before clearing browser data or changing devices. A full project backup includes the pattern and progress, and can be opened on another device.
 
+To remove a project, open **My projects**, select **Delete project** beside its name, and confirm. This removes the local pattern, progress and recovery copy. Exported files are kept. Close any windows running an older app version before deleting a project.
+
 ## Work on the app
 
 The app in `public/` runs without a build step. Node 22 or newer runs the tests:

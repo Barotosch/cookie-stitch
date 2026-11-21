@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.3.3';
-import {Progress} from './progress.mjs?v=0.3.3';
+import {AppError} from './i18n.mjs?v=0.3.5';
+import {Progress} from './progress.mjs?v=0.3.5';
 
 export class StorageConflict extends AppError {
  constructor(){super('storageConflict');}
@@ -32,6 +32,11 @@ export class ProjectStore {
   return acquired;
  }
  releaseWriteLock(){this.lockHeld=false;this.releaseLock?.();this.releaseLock=null;this.lockRequest=null;}
+ removeProgress(){
+  if(!this.lockHeld)throw new AppError('lockedSave');
+  this.storage.removeItem(this.recoveryKey);
+  this.storage.removeItem(this.key);
+ }
  save(data,{replaceCorrupt=false}={}){
   if(this.requireLock&&!this.lockHeld)throw new AppError('lockedSave');
   this.validate(data);

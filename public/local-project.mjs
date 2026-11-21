@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.3.3';
-import {Progress} from './progress.mjs?v=0.3.3';
+import {AppError} from './i18n.mjs?v=0.3.5';
+import {Progress} from './progress.mjs?v=0.3.5';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -83,8 +83,17 @@ export class LocalProjects {
   const db=await this.open();
   try{return await new Promise((resolve,reject)=>{
    const tx=db.transaction(['templates','settings'],'readonly'),active=tx.objectStore('settings').get('active');let project=null;
-   active.onsuccess=()=>{if(active.result){const get=tx.objectStore('templates').get(active.result);get.onsuccess=()=>project=get.result||null;}};
+   active.onsuccess=()=>{if(active.result){const get=tx.objectStore('templates').get(active.result);get.onsuccess=()=>project=get.result?.deleting?null:get.result||null;}};
    tx.oncomplete=()=>resolve(project);
+   tx.onabort=()=>reject(new AppError('projectLoadFailed'));
+  });}finally{db.close();}
+ }
+ async isInstalled(id,instance){
+  const db=await this.open();
+  try{return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('templates','readonly');
+   const request=tx.objectStore('templates').get(id);
+   tx.oncomplete=()=>resolve(Boolean(request.result&&!request.result.deleting&&request.result.instance===instance));
    tx.onabort=()=>reject(new AppError('projectLoadFailed'));
   });}finally{db.close();}
  }
@@ -102,9 +111,48 @@ export class LocalProjects {
   const db=await this.open();
   try{await new Promise((resolve,reject)=>{
    const tx=db.transaction(['templates','settings'],'readwrite'),request=tx.objectStore('templates').get(id);let failure=new AppError('projectActivateFailed');
-   request.onsuccess=()=>{try{if(!request.result||request.result.pkg.pattern.id!==id)throw new AppError('projectMissing');validateProject(request.result.pkg);tx.objectStore('settings').put(id,'active');}catch(error){failure=error;tx.abort();}};
+   request.onsuccess=()=>{try{if(!request.result||request.result.deleting||request.result.pkg.pattern.id!==id)throw new AppError('projectMissing');validateProject(request.result.pkg);tx.objectStore('settings').put(id,'active');}catch(error){failure=error;tx.abort();}};
    tx.oncomplete=resolve;tx.onabort=()=>reject(failure);
   });}finally{db.close();}
+ }
+ // Mark the record first so deletion can be retried if progress cleanup is interrupted.
+ // Callers hold the same per-project lock used by the stitching workspace.
+ async remove(id,instance,clearProgress){
+  const db=await this.open();
+  try{
+   await new Promise((resolve,reject)=>{
+    const tx=db.transaction(['templates','settings'],'readwrite');
+    const templates=tx.objectStore('templates'),settings=tx.objectStore('settings');
+    const record=templates.get(id),active=settings.get('active');
+    let failure=new AppError('projectDeleteFailed');
+    record.onsuccess=()=>{
+     if(!record.result||record.result.instance!==instance){
+      failure=new AppError('projectDeleteChanged');tx.abort();return;
+     }
+     const title=record.result.title??record.result.pkg?.pattern?.title;
+     templates.put({id,title,instance,deleting:true});
+    };
+    active.onsuccess=()=>{if(active.result===id)settings.delete('active');};
+    tx.oncomplete=resolve;
+    tx.onabort=()=>reject(failure);
+   });
+   await new Promise((resolve,reject)=>{
+    const tx=db.transaction('templates','readwrite');
+    const templates=tx.objectStore('templates'),record=templates.get(id);
+    let failure=new AppError('projectDeleteFailed');
+    record.onsuccess=()=>{
+     if(!record.result?.deleting||record.result.instance!==instance){
+      failure=new AppError('projectDeleteChanged');tx.abort();return;
+     }
+     try{
+      clearProgress();
+      templates.delete(id);
+     }catch(error){failure=error;tx.abort();}
+    };
+    tx.oncomplete=resolve;
+    tx.onabort=()=>reject(failure);
+   });
+  }finally{db.close();}
  }
  async put(pkg){
   pkg=validateProject(pkg);
@@ -112,8 +160,10 @@ export class LocalProjects {
   try{await new Promise((resolve,reject)=>{
    const tx=db.transaction(['templates','settings'],'readwrite'),store=tx.objectStore('templates'),old=store.get(pkg.pattern.id);let failure=new AppError('projectPutFailed');
    old.onsuccess=()=>{try{
+    if(old.result?.deleting)throw new AppError('projectDeletePending');
     if(old.result&&!sameTemplate(validateProject(old.result.pkg),pkg))throw new AppError('projectMismatch');
-    store.put({id:pkg.pattern.id,pkg});tx.objectStore('settings').put(pkg.pattern.id,'active');
+    const instance=old.result?old.result.instance:crypto.randomUUID();
+    store.put({id:pkg.pattern.id,pkg,instance});tx.objectStore('settings').put(pkg.pattern.id,'active');
    }catch(error){failure=error;tx.abort();}};
    tx.oncomplete=resolve;tx.onabort=()=>reject(failure);
   });}finally{db.close();}

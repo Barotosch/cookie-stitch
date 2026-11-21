@@ -28,3 +28,75 @@ test('damaged active template does not prevent listing or activating another pro
  const db=await projects.open();await new Promise((resolve,reject)=>{const tx=db.transaction('templates','readwrite');tx.objectStore('templates').put({id:b.pattern.id,pkg:{pattern:{id:b.pattern.id,title:'Damaged'}}});tx.oncomplete=resolve;tx.onabort=reject;});db.close();
  assert.equal((await projects.list()).length,2);await assert.rejects(projects.activate(b.pattern.id));await projects.activate(fixture.pattern.id);assert.equal((await projects.load()).id,fixture.pattern.id);
 });
+
+function storageFixture(){
+ const values=new Map();
+ return {
+  getItem:key=>values.get(key)??null,
+  setItem:(key,value)=>values.set(key,value),
+  removeItem:key=>values.delete(key),
+ };
+}
+
+test('deleting an inactive and then the last project clears only the intended local data',async()=>{
+ const projects=new LocalProjects(new IDBFactory());
+ const a=fixture,b=second(),storage=storageFixture();
+ await projects.put(a);
+ await projects.put(b);
+ const first=new ProjectStore(storage,a.pattern),last=new ProjectStore(storage,b.pattern);
+ for(const store of [first,last]){
+  storage.setItem(store.key,'saved');
+  storage.setItem(store.recoveryKey,'previous');
+ }
+ await assert.rejects(async()=>first.removeProgress());
+ assert.equal(storage.getItem(first.key),'saved');
+ const locks={request:async(_name,_options,callback)=>callback({})};
+ await first.acquireWriteLock(locks);
+ const instanceA=(await projects.list()).find(record=>record.id===a.pattern.id).instance;
+ await projects.remove(a.pattern.id,instanceA,()=>first.removeProgress());
+ first.releaseWriteLock();
+ assert.equal(storage.getItem(first.key),null);
+ assert.equal(storage.getItem(first.recoveryKey),null);
+ assert.equal(storage.getItem(last.key),'saved');
+ assert.equal(storage.getItem(last.recoveryKey),'previous');
+ assert.equal((await projects.load()).id,b.pattern.id);
+ await last.acquireWriteLock(locks);
+ await projects.remove(b.pattern.id,(await projects.load()).instance,()=>last.removeProgress());
+ last.releaseWriteLock();
+ assert.deepEqual(await projects.list(),[]);
+ assert.equal(await projects.load(),null);
+ assert.equal(storage.getItem(last.key),null);
+ assert.equal(storage.getItem(last.recoveryKey),null);
+});
+
+test('interrupted deletion blocks importing and opening the same project until it can finish',async()=>{
+ const projects=new LocalProjects(new IDBFactory());
+ await projects.put(fixture);
+ const {id,instance}=await projects.load();
+ await assert.rejects(projects.remove(id,instance,()=>{throw new Error('cleanup interrupted');}),/cleanup interrupted/);
+ assert.equal(await projects.load(),null);
+ assert.equal((await projects.list())[0].deleting,true);
+ await assert.rejects(projects.put(fixture),/Schließe das Löschen ab/);
+ await assert.rejects(projects.activate(id),/nicht mehr vorhanden/);
+ await projects.remove(id,instance,()=>{});
+ assert.deepEqual(await projects.list(),[]);
+ await projects.put(fixture);
+ assert.equal((await projects.load()).id,id);
+});
+
+test('an old project list cannot delete a replacement imported under the same ID',async()=>{
+ const projects=new LocalProjects(new IDBFactory());
+ await projects.put(fixture);
+ const {id,instance}=await projects.load();
+ await projects.put(fixture);
+ assert.equal(await projects.isInstalled(id,instance),true,'reimport preserves the existing installation');
+ await projects.remove(id,instance,()=>{});
+ const replacement=structuredClone(fixture);
+ replacement.pattern.title='Replacement';
+ await projects.put(replacement);
+ assert.equal(await projects.isInstalled(id,instance),false);
+ let cleared=false;
+ await assert.rejects(projects.remove(id,instance,()=>{cleared=true;}),/anderen Fenster geändert/);
+ assert.equal(cleared,false);
+ assert.equal((await projects.load()).pkg.pattern.title,'Replacement');
+});

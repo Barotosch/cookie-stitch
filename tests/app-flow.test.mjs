@@ -16,7 +16,7 @@ function setup(overrides={}){
  nodes.set('projectLanguage',node());
  for(const match of source.matchAll(/\$\('([^']+)'\)/g)){if(!match[1].includes(' '))nodes.set(match[1],node());}
  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
- const context=vm.createContext({...i18n,celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,MAX_FILE_BYTES,exportProject,minimapRect,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,openProjectList(){},prepareOffline(){},...overrides});
+ const context=vm.createContext({...i18n,celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,MAX_FILE_BYTES,exportProject,minimapRect,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
  vm.runInContext(source,context);
  vm.runInContext(`pattern=${JSON.stringify(pattern)};progress=new Progress(pattern);counts=progress.counts();`,context);
  return {context,nodes,events,storage};
@@ -33,7 +33,7 @@ test('failed active project load still leaves the project picker enabled',async(
 test('lock failure shows a readable explanation and never seeds browser progress',async()=>{
  const pkg={pattern,progress:new Progress(pattern).backup(),symbols:'test',overview:'test'};
  class LockedStore extends ProjectStore{async acquireWriteLock(){return false;}}
- const {context,nodes,storage}=setup({loadLocalProject:async()=>pkg,ProjectStore:LockedStore});
+ const {context,nodes,storage}=setup({loadLocalProject:async()=>({pkg}),ProjectStore:LockedStore});
  vm.runInContext('loadImage=async()=>({});cookieWelcome=async()=>{};',context);
  // Keep querySelector results stable so an actual missing paragraph causes a failure.
  const paragraph={textContent:''};nodes.get('dialogContent').querySelector=()=>paragraph;
@@ -64,7 +64,7 @@ test('paint celebrates only after committing; the next touch dismisses it; undo/
 test('continue can retry after a pattern image fails to load',async()=>{
  const pkg={pattern,progress:new Progress(pattern).backup(),symbols:'test',overview:'test'};
  class ReadOnlyStore extends ProjectStore{async acquireWriteLock(){return false;}}
- const {context,nodes}=setup({loadLocalProject:async()=>pkg,ProjectStore:ReadOnlyStore});
+ const {context,nodes}=setup({loadLocalProject:async()=>({pkg}),ProjectStore:ReadOnlyStore});
  vm.runInContext("loadImage=async()=>{throw new AppError('imagesLoadFailed');};cookieWelcome=async()=>{};",context);
  const started=vm.runInContext('start()',context);
  await new Promise(resolve=>setImmediate(resolve));
@@ -118,7 +118,7 @@ test('opening a project chooses the first unfinished colour unless a colour was 
   for(const i of done)initial.states[i]=2;
   const pkg={pattern,progress:initial.backup(view),symbols:'test',overview:'test'};
   class ReadOnlyStore extends ProjectStore{async acquireWriteLock(){return false;}}
-  const {context,nodes}=setup({loadLocalProject:async()=>pkg,ProjectStore:ReadOnlyStore});
+  const {context,nodes}=setup({loadLocalProject:async()=>({pkg}),ProjectStore:ReadOnlyStore});
   vm.runInContext('loadImage=async()=>({});cookieWelcome=async()=>{};',context);
   const started=vm.runInContext('start()',context);
   await new Promise(resolve=>setImmediate(resolve));
@@ -154,4 +154,60 @@ test('adding prepared progress waits for confirmation, preserves existing stitch
  confirm();
  assert.deepEqual(saved(),[0,1]);
  assert.equal(vm.runInContext('progress.undo();progress.states[1]',context),0);
+});
+
+test('a stale welcome screen cannot reopen or reseed a removed project',async()=>{
+ const pkg={pattern,progress:new Progress(pattern).backup(),symbols:'test',overview:'test'};
+ let released=false;
+ class Store extends ProjectStore {
+  async acquireWriteLock(){this.lockHeld=true;return true;}
+  releaseWriteLock(){released=true;super.releaseWriteLock();}
+ }
+ const {context,nodes,storage}=setup({
+  loadLocalProject:async()=>({pkg,instance:'old'}),ProjectStore:Store,
+  isProjectInstalled:async(id,instance)=>{
+   assert.equal(id,pattern.id);
+   assert.equal(instance,'old');
+   return false;
+  },
+ });
+ vm.runInContext('loadImage=async()=>({});cookieWelcome=async()=>{};',context);
+ const started=vm.runInContext('start()',context);
+ await new Promise(resolve=>setImmediate(resolve));
+ nodes.get('continueProject').onclick();
+ await started;
+ assert.equal(released,true);
+ assert.equal(nodes.get('appShell').hidden,true);
+ assert.equal(storage.getItem('stichzeit:'+pattern.id),null);
+ assert.match(nodes.get('localError').textContent,/changed in another window/);
+});
+
+test('returning to a cached workspace cannot repair progress on a replaced project',async()=>{
+ const pkg={pattern,progress:new Progress(pattern).backup(),symbols:'test',overview:'test'};
+ let installed=true;
+ class Store extends ProjectStore {
+  async acquireWriteLock(){this.lockHeld=true;return true;}
+ }
+ const {context,nodes,events,storage}=setup({
+  loadLocalProject:async()=>({pkg,instance:'old'}),ProjectStore:Store,
+  isProjectInstalled:async()=>installed,
+ });
+ const key='stichzeit:'+pattern.id;
+ storage.setItem(key,'unreadable old state');
+ vm.runInContext('loadImage=async()=>({});cookieWelcome=async()=>{};',context);
+ const started=vm.runInContext('start()',context);
+ await new Promise(resolve=>setImmediate(resolve));
+ nodes.get('continueProject').onclick();
+ await started;
+ assert.equal(vm.runInContext('recoveryNeeded',context),true);
+ events.get('pagehide')();
+ installed=false;
+ const replacement=new Progress({...pattern,sourceHash:'b'.repeat(64)});
+ const newState=JSON.stringify(replacement.backup());
+ storage.setItem(key,newState);
+ await events.get('pageshow')({persisted:true});
+ assert.equal(vm.runInContext('projectStore.lockHeld',context),false);
+ vm.runInContext('restoredBackup=new Progress(pattern).backup();',context);
+ nodes.get('confirmRestore').onclick();
+ assert.equal(storage.getItem(key),newState);
 });
