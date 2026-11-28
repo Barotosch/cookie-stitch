@@ -1,11 +1,11 @@
-import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.4';
-import {Progress} from './progress.mjs?v=0.4.4';
-import {availableRules} from './achievements.mjs?v=0.4.4';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.4';
+import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.5';
+import {Progress} from './progress.mjs?v=0.4.5';
+import {availableRules} from './achievements.mjs?v=0.4.5';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.5';
 
-export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.4';
-import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.4';
-import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.4';
+export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.5';
+import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.5';
+import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.5';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
@@ -36,6 +36,8 @@ async function confirmBackup(pkg,savedAt){
   title:pattern.title, date:validDate?new Date(savedAt).toLocaleString(language):t('unknownDate'),
   done:fmt(progress.done.length),parked:fmt(progress.parked.length)
  });
+ if(pattern.backstitches)$('backupImportSummary').textContent+=' '+(progress.version===5?
+  t('backstitchBackupCount',{done:fmt(progress.backstitchDone.length)}):t('legacyBackstitchRestore'));
  dialog.returnValue='';
  dialog.showModal();
  await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
@@ -107,7 +109,7 @@ async function importPdfFile(file){
  const status=$('projectListStatus'),previous=status.textContent;
  status.textContent=t('readingPdf');
  try{
-  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.4');
+  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.5');
   const pkg=await readChartPdf(file);
   if(await projects.get(pkg.pattern.id))throw new AppError('pdfAlreadyOpen');
   const store=new ProjectStore(localStorage,pkg.pattern,{requireLock:true});
@@ -145,7 +147,8 @@ function progressSummary(pkg){
   const backup=raw===null?pkg.progress:JSON.parse(raw);
   const state=new Progress(pkg.pattern);
   state.restore(backup);
-  const stitches=t('progressCount',{done:fmt(backup.done.length),total:fmt(state.totalStitches)});
+  let stitches=t(pkg.pattern.backstitches?'crossProgressCount':'progressCount',{done:fmt(backup.done.length),total:fmt(state.totalStitches)});
+  if(state.segments.length)stitches+=' · '+t('backstitchProgress',{done:fmt(backup.backstitchDone?.length??0),total:fmt(state.segments.length)});
   const {discovered,unlocked}=state.achievements;
   const achievements=discovered?availableRules(pkg.pattern).filter(rule=>unlocked.includes(rule.id)).length:null;
   return {stitches,achievements};
@@ -326,12 +329,31 @@ export async function prepareOffline(){
  if(!('serviceWorker' in navigator)){status.textContent=t('offlineUnsupported');return;}
  try{
   const worker=navigator.serviceWorker;
-  const registration=await withinTimeout(worker.register('./sw.js').then(()=>worker.ready));
+  const entry=new URL(document.querySelector('script[type="module"][src]').src);
+  const version=entry.searchParams.get('v');
+  const workerUrl=new URL('./sw.js',entry);
+  workerUrl.search=entry.search;
+  const active=await withinTimeout(worker.register(workerUrl.href).then(async registration=>{
+   await worker.ready;
+   const next=registration.installing??registration.waiting??registration.active;
+   if(!next||next.scriptURL!==workerUrl.href)throw new Error('Wrong offline version');
+   if(next.state==='activated')return next;
+   return new Promise((resolve,reject)=>{
+    function changed(){
+     if(next.state!=='activated'&&next.state!=='redundant')return;
+     next.removeEventListener('statechange',changed);
+     if(next.state==='activated')resolve(next);
+     else reject(new Error('Offline update failed'));
+    }
+    next.addEventListener('statechange',changed);
+    changed();
+   });
+  }));
   const channel=new MessageChannel();
   try{
    const cached=new Promise((resolve,reject)=>{
-    channel.port1.onmessage=event=>event.data?.ready?resolve():reject(new Error('Offline cache incomplete'));
-    registration.active.postMessage({type:'CHECK_OFFLINE'},[channel.port2]);
+    channel.port1.onmessage=event=>event.data?.ready&&event.data.version===version?resolve():reject(new Error('Offline cache incomplete'));
+    active.postMessage({type:'CHECK_OFFLINE'},[channel.port2]);
    });
    await withinTimeout(cached);
   }finally{

@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.4';
-import {Progress} from './progress.mjs?v=0.4.4';
+import {AppError} from './i18n.mjs?v=0.4.5';
+import {Progress} from './progress.mjs?v=0.4.5';
 
 const threadCode=/^(?:[a-z]{0,2}[0-9]{1,6}|ecru|blanc|white)$/i;
 const near=(a,b,tolerance=.16)=>Math.abs(a-b)<=tolerance;
@@ -359,10 +359,10 @@ async function readHaedChart(pdf,openPage,engine,cover){
 }
 
 // These digital charts draw symbols as paths, with a white rectangle behind each stitch.
-async function vectorArtwork(page,OPS,annotationMode){
+export async function vectorArtwork(page,OPS,annotationMode){
  const {fnArray,argsArray}=await page.getOperatorList({annotationMode});
  const stack=[],paths=[],images=[];
- let matrix=[1,0,0,-1,0,page.view[3]],fill='#000000',stroke='#000000';
+ let matrix=[1,0,0,-1,0,page.view[3]],fill='#000000',stroke='#000000',lineWidth=1;
  const point=(x,y)=>[matrix[0]*x+matrix[2]*y+matrix[4],matrix[1]*x+matrix[3]*y+matrix[5]];
  const bounds=([x,y,right,bottom])=>{
   const points=[point(x,y),point(right,y),point(x,bottom),point(right,bottom)];
@@ -377,22 +377,27 @@ async function vectorArtwork(page,OPS,annotationMode){
   'paintInlineImageXObjectGroup','paintImageMaskXObjectGroup','paintImageXObjectRepeat','paintImageMaskXObjectRepeat'].map(name=>OPS[name]));
  for(let i=0;i<fnArray.length;i++){
   const op=fnArray[i],args=argsArray[i];
-  if(op===OPS.save||op===OPS.paintFormXObjectBegin)stack.push([matrix,fill,stroke]);
+  if(op===OPS.save||op===OPS.paintFormXObjectBegin)stack.push([matrix,fill,stroke,lineWidth]);
   if(op===OPS.restore||op===OPS.paintFormXObjectEnd){
    if(!stack.length)throw unsupported();
-   [matrix,fill,stroke]=stack.pop();
+   [matrix,fill,stroke,lineWidth]=stack.pop();
   }
   if(op===OPS.transform)transform(args);
   if(op===OPS.paintFormXObjectBegin&&args[0])transform(args[0]);
   if(op===OPS.setFillRGBColor)fill=args[0];
   if(op===OPS.setStrokeRGBColor)stroke=args[0];
+  if(op===OPS.setLineWidth)lineWidth=args[0];
+  if(op===OPS.setGState){
+   const width=args[0].find(([key])=>key==='LW');
+   if(width)lineWidth=width[1];
+  }
   if(imageOps.has(op))images.push(bounds([0,0,1,1]));
   if(op!==OPS.constructPath||args[0]===OPS.endPath)continue;
   const [paint,shapes,box]=args,shape=shapes?.length===1?shapes[0]:null;
   if(!box||!shape)throw unsupported();
   const [a,b,c,d]=matrix;
   const upright=a>0&&d<0&&near(a,-d,a*.01)&&near(b,0,.00001)&&near(c,0,.00001);
-  paths.push({paint,color:paint===OPS.stroke?stroke:fill,box:bounds(box),shape,upright,
+  paths.push({paint,color:paint===OPS.stroke?stroke:fill,box:bounds(box),shape,upright,width:lineWidth*Math.hypot(a,b),
    ends:shape.length===6&&shape[0]===0&&shape[3]===1?[...point(shape[1],shape[2]),...point(shape[4],shape[5])]:null});
  }
  if(stack.length)throw unsupported();
@@ -493,7 +498,9 @@ async function readFatQuarterChart(pdf,openPage,{OPS,AnnotationMode},cover){
   const [x,y]=coordinates(path.box),[r,b]=coordinates(path.box.slice(2));
   const [column,row]=[Math.floor((x+r)/2),Math.floor((y+b)/2)];
   const cell=row*width+column;
-  if(path.paint===OPS.stroke&&path.color===frame.color){
+  // The printed grid is thin even at its major divisions. Heavier strokes on
+  // a grid coordinate still need to be classified as artwork.
+  if(path.paint===OPS.stroke&&path.color===frame.color&&path.width<Math.min(sx,sy)*.2){
    const axis=near(x,r,.001)?0:near(y,b,.001)?1:-1;
    const line=[x,y][axis];
    if(axis!==-1&&nearInteger(line)){
@@ -504,9 +511,10 @@ async function readFatQuarterChart(pdf,openPage,{OPS,AnnotationMode},cover){
   if(whiteTile(path)&&[x,y,r,b].every(nearInteger)&&Math.round(r-x)===1&&Math.round(b-y)===1){
    if(!layers.has(cell))layers.set(cell,[]);
    layers.get(cell).push([]);
-  }else if(path.paint===OPS.stroke&&path.ends&&path.color!==frame.color&&Math.hypot(r-x,b-y)>1
+  }else if(path.paint===OPS.stroke&&path.ends&&path.upright&&path.width>Math.min(sx,sy)*.25
    &&backstitchColor!==-1&&path.color==='#43454b'){
    const [x1,y1,x2,y2]=[...coordinates(path.ends),...coordinates(path.ends.slice(2))].map(v=>Math.round(v*1000)/1000);
+   if(x1===x2&&y1===y2)throw unsupported();
    backstitches.push({x1,y1,x2,y2,color:backstitchColor});
   }else{
    if(!layers.has(cell)||!insideBox([x,y,r,b],[column,row,column+1,row+1]))throw unsupported();
@@ -529,8 +537,10 @@ async function readFatQuarterChart(pdf,openPage,{OPS,AnnotationMode},cover){
  }
  if(palette.some(color=>!color.count))throw unsupported();
  const title=hashtag.value.slice(1,-3).replace(/([a-z0-9])([A-Z])/g,'$1 $2');
+ const whiskerNote=cover.map(item=>item.value).find(line=>/^Backstitch is illustrated as a straight line\. Use two strands for the Cat Whiskers\.$/i.test(line));
+ const strandSettings=title==='Haunted Halloween'&&backstitches.length&&whiskerNote?[[backstitchColor,2]]:[];
  return {title,width,height,palette,cells,pages:[{page:pdf.numPages,x:0,y:0,width,height}],swatches,
-  sourceFrame:frame.box,...(backstitches.length?{backstitches}:{})};
+  sourceFrame:frame.box,strandSettings,...(backstitches.length?{backstitches}:{})};
 }
 
 export async function extractChart(pdf,{OPS,AnnotationMode}){
@@ -653,11 +663,22 @@ async function verifyVisibleGrid(pdf,chart,frame,annotationMode){
   await page.render({canvas:sheet,viewport,annotationMode}).promise;
   const context=sheet.getContext('2d'),{data}=context.getImageData(0,0,sheet.width,sheet.height);
   const darkness=(x,y)=>{
-   const offset=(Math.floor(y*pitchY)*sheet.width+Math.floor(x*pitchX))*4;
+   const column=Math.floor(x*pitchX),row=Math.floor(y*pitchY);
+   if(column<0||column>=sheet.width||row<0||row>=sheet.height)throw unsupported();
+   const offset=(row*sheet.width+column)*4;
    return (255-Math.min(data[offset],data[offset+1],data[offset+2]))/255;
   };
-  for(const line of backstitches){
-   if(darkness((line.x1+line.x2)/2,(line.y1+line.y2)/2)<.35)throw unsupported();
+  for(const {x1,y1,x2,y2} of backstitches){
+   const dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy);
+   const offsetX=-dy/length*.1,offsetY=dx/length*.1;
+   // Sample both sides of the stroke so a thin grid line cannot by itself
+   // validate a clipped outline that happens to follow the grid.
+   const samples=Math.max(10,Math.ceil(Math.hypot(dx*pitchX,dy*pitchY)));
+   for(let i=0;i<samples;i++){
+    const t=(i+.5)/samples;
+    const x=x1+t*dx,y=y1+t*dy;
+    if(darkness(x+offsetX,y+offsetY)<.35||darkness(x-offsetX,y-offsetY)<.35)throw unsupported();
+   }
   }
   for(let i=0;i<cells.length;i++){
    const column=i%width,row=Math.floor(i/width);
@@ -700,8 +721,8 @@ function drawOverview({width,height,cells,palette,backstitches}){
 }
 
 export async function readChartPdf(file){
- const engine=await import('./pdf-engine.mjs?v=0.4.4');
- engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.4',import.meta.url).href;
+ const engine=await import('./pdf-engine.mjs?v=0.4.5');
+ engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.5',import.meta.url).href;
  const data=new Uint8Array(await file.arrayBuffer());
  if(new TextDecoder().decode(data.subarray(0,5))!=='%PDF-')throw unsupported();
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
@@ -709,11 +730,13 @@ export async function readChartPdf(file){
  const task=engine.getDocument({data,stopAtErrors:true,useWasm:false,useWorkerFetch:true,wasmUrl:new URL('./',import.meta.url).href,disableFontFace:true,maxImageSize:4_000_000});
  try{
   const pdf=await task.promise;
-  const {swatches,symbolPage=pdf.numPages,sourceFrame,...chart}=await extractChart(pdf,engine);
+  const {swatches,symbolPage=pdf.numPages,sourceFrame,strandSettings=[],...chart}=await extractChart(pdf,engine);
   const pattern={...chart,id:'pdf-'+sourceHash,sourceHash,sourceName:file.name.slice(0,255)};
   if(sourceFrame)await verifyVisibleGrid(pdf,chart,sourceFrame,engine.AnnotationMode.DISABLE);
   const symbols=await drawSymbols(pdf,swatches,symbolPage,engine.AnnotationMode.DISABLE);
-  return {app:'cookie-stitch-project',version:chart.backstitches?3:chart.cells.includes(null)?2:1,pattern,symbols,overview:drawOverview(pattern),progress:new Progress(pattern).backup()};
+  const initialProgress=new Progress(pattern).backup();
+  if(strandSettings.length)initialProgress.backstitchStrands=strandSettings;
+  return {app:'cookie-stitch-project',version:chart.backstitches?3:chart.cells.includes(null)?2:1,pattern,symbols,overview:drawOverview(pattern),progress:initialProgress};
  }catch{throw unsupported();}
  finally{await task.destroy();}
 }

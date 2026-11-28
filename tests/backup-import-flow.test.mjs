@@ -83,6 +83,26 @@ test('existing progress stays until confirmation and is available from local rec
  assert.equal(reloads(),1);
 });
 
+test('restoring a 0.4.4 project backup keeps later backstitch work and strand settings',async()=>{
+ const {importBackup,projects,storage,answerBackup,get}=setup();
+ const pattern={...fixture.pattern,backstitches:[{x1:0,y1:1,x2:2,y2:1,color:0}]};
+ const older={...fixture,version:3,pattern};
+ await projects.put(older);
+ const progress=new Progress(pattern);
+ progress.begin();progress.setBackstitch(0,true);progress.setStrands(0,2);progress.commit();
+ const store=new ProjectStore(storage,pattern);
+ store.save(progress.backup());
+ const opening=importBackup(file(older));
+ await answerBackup('restore');await opening;
+ assert.match(get('backupImportSummary').textContent,/keeps the current backstitch progress/);
+ const saved=JSON.parse(store.read());
+ assert.deepEqual(saved.done,fixture.progress.done);
+ assert.deepEqual(saved.backstitchDone,progress.backup().backstitchDone);
+ assert.deepEqual(saved.backstitchStrands,[[0,2]]);
+ store.save({...saved,backstitchDone:[]});
+ assert.deepEqual(store.recovery().backstitchDone,saved.backstitchDone);
+});
+
 test('a renamed copy of the same PDF accepts a backup and retains its installed artwork',async()=>{
  const {importBackup,projects,answerBackup}=setup();
  const pattern={...fixture.pattern,id:'pdf-'+fixture.pattern.sourceHash,sourceName:'Renamed source'};

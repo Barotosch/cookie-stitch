@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.4';
-import {Progress} from './progress.mjs?v=0.4.4';
+import {AppError} from './i18n.mjs?v=0.4.5';
+import {Progress} from './progress.mjs?v=0.4.5';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -53,7 +53,7 @@ export function validateProject(pkg){
  }else if(p.backstitches!==undefined)throw new AppError('invalidPattern');
  if(p.sourceName!==undefined){if(!text(p.sourceName,255))throw new AppError('invalidFilename');pattern.sourceName=p.sourceName;}
  const state=new Progress(pattern),view=state.restore(pkg.progress);
- const progress=state.backup(view);
+ const progress=state.backup(view,{includeBackstitch:pkg.progress.version>=5});
  if(typeof pkg.progress.savedAt==='string'&&pkg.progress.savedAt.length<=40)progress.savedAt=pkg.progress.savedAt;
  return {app:'cookie-stitch-project',version:pkg.version,pattern,symbols:validateImage(pkg.symbols,'symbols'),overview:validateImage(pkg.overview,'overview'),progress};
 }

@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.4';
-import {Progress} from './progress.mjs?v=0.4.4';
+import {AppError} from './i18n.mjs?v=0.4.5';
+import {Progress} from './progress.mjs?v=0.4.5';
 
 export class StorageConflict extends AppError {
  constructor(){super('storageConflict');}
@@ -44,7 +44,8 @@ export class ProjectStore {
   let previous;
   if(old!==null){try{previous=this.validate(JSON.parse(old));}catch(error){if(!replaceCorrupt)throw error;}}
   if(old!==this.expectedRaw&&!(replaceCorrupt&&old!==null&&!previous))throw new StorageConflict();
-  if(previous&&JSON.stringify([previous.planned,previous.done,previous.parked||[],previous.achievements||null,previous.review||[]])!==JSON.stringify([data.planned,data.done,data.parked||[],data.achievements||null,data.review||[]])){
+  const savedWork=value=>[value.planned,value.done,value.parked||[],value.achievements||null,value.review||[],value.backstitchDone??[],value.backstitchStrands??[]];
+  if(previous&&JSON.stringify(savedWork(previous))!==JSON.stringify(savedWork(data))){
    this.storage.setItem(this.recoveryKey,old);
    if(this.storage.getItem(this.recoveryKey)!==old)throw new AppError('recoveryVerify');
   }

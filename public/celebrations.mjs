@@ -1,4 +1,4 @@
-import {t,fmt} from './i18n.mjs?v=0.4.4';
+import {t,fmt} from './i18n.mjs?v=0.4.5';
 // Presentation only: callers supply newly earned rules after a committed own action.
 export const MILESTONES=Object.freeze({
  'percent-25':{piece:.25,kicker:'milestone1Kicker',message:'milestone1Message',pulse:'#d5a044',waves:1,notes:[659.25,987.77]},
@@ -71,8 +71,9 @@ export class MilestoneCelebration {
   for(const tone of this.tones||[]){try{tone.oscillator.stop();}catch{}}this.tones?.clear();
   this.layer.hidden=true;this.effects.replaceChildren();this.onReveal(0);
  }
- show(fresh,{x,y,color}={}){
+ show(fresh,{x,y,color,crossStitchesOnly=false}={}){
   const m=celebrationFor(fresh);if(!m)return false;
+  if(m.complete&&crossStitchesOnly){m.kicker=t('milestoneCrossesKicker');m.message=t('allCrossesDone');}
   this.dismiss();const run=this.run,rect=this.root.getBoundingClientRect(),width=rect.width,height=rect.height;
   const clamp=(value,size)=>Math.max(0,Math.min(size,Number.isFinite(value)?value:size/2));x=clamp(x,width);y=clamp(y,height);
   const pulse=m.id==='colour-1'&&/^#[a-f\d]{6}$/i.test(color)?color:m.pulse;

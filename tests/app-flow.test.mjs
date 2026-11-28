@@ -31,6 +31,49 @@ test('failed active project load still leaves the project picker enabled',async(
  const {context,nodes}=setup({loadLocalProject:async()=>{throw Error('Damaged active project');}});
  await vm.runInContext('start()',context);assert.equal(nodes.get('chooseProject').disabled,false);assert.equal(nodes.get('localError').textContent,'Could not open the project. Please try again.');
 });
+test('a project with backstitch labels its displayed completion as cross stitches',async()=>{
+ const chart={...pattern,backstitches:[{x1:0,y1:0,x2:1,y2:1,color:0}]};
+ const saved=new Progress(chart);
+ saved.states.fill(2);
+ const pkg={pattern:chart,progress:saved.backup(),symbols:'test',overview:'test'};
+ class ReadOnlyStore extends ProjectStore{async acquireWriteLock(){return false;}}
+ const {context,nodes}=setup({loadLocalProject:async()=>({pkg}),ProjectStore:ReadOnlyStore});
+ vm.runInContext('loadImage=async()=>({});cookieWelcome=async()=>{};',context);
+ const started=vm.runInContext('start()',context);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(nodes.get('welcomeProgressText').textContent,'4 of 4 cross stitches · 100%');
+ nodes.get('continueProject').onclick();
+ await started;
+ assert.equal(nodes.get('totalCount').textContent,'4 of 4 cross stitches done');
+ vm.runInContext('nextColor()',context);
+ assert.equal(nodes.get('toast').textContent,'All cross stitches are done!');
+});
+test('backstitch mode counts taps, ignores drag, pinch and ambiguous hits, and saves independently',()=>{
+ const {context,nodes,storage}=setup();
+ vm.runInContext(`pattern.backstitches=[{x1:0,y1:0,x2:2,y2:0,color:0},{x1:1,y1:0,x2:1,y2:2,color:0}];
+  progress=new Progress(pattern);projectStore=new ProjectStore(localStorage,pattern);cw=800;ch=600;bind();setMode('backstitch');`,context);
+ const chart=nodes.get('chart');
+ const point=(clientX,clientY,pointerId=1)=>({button:0,pointerId,clientX,clientY,preventDefault(){}});
+ const [line,meeting,other]=[point(48,45),point(60,45),point(78,62,2)];
+ const tap=p=>{chart.events.pointerdown(p);chart.events.pointerup(p);};
+ tap(meeting);
+ chart.events.pointerdown(line);chart.events.pointermove(point(74,45));chart.events.pointerup(point(74,45));
+ vm.runInContext('view.x=38;view.y=45;',context);
+ chart.events.pointerdown(line);chart.events.pointerdown(other);chart.events.pointerup(other);chart.events.pointerup(line);
+ chart.events.pointerdown(line);chart.events.pointercancel(line);
+ assert.equal(nodes.get('backstitchCount').textContent,'0 of 2 backstitch sections done');
+ tap(line);
+ assert.equal(nodes.get('backstitchCount').textContent,'1 of 2 backstitch sections done');
+ nodes.get('backstitchStrands').onchange({target:{value:'2'}});
+ vm.runInContext('save();',context);
+ const saved=JSON.parse(storage.getItem('stichzeit:'+pattern.id));
+ assert.deepEqual(saved.done,[]);
+ assert.deepEqual(saved.backstitchDone,['0:0:0:2:0']);
+ assert.deepEqual(saved.backstitchStrands,[[0,2]]);
+ nodes.get('undo').onclick();assert.equal(nodes.get('backstitchStrands').value,'0');
+ nodes.get('undo').onclick();assert.equal(nodes.get('backstitchCount').textContent,'0 of 2 backstitch sections done');
+ nodes.get('redo').onclick();assert.equal(nodes.get('backstitchCount').textContent,'1 of 2 backstitch sections done');
+});
 test('diagnostics distinguish a committed edit, a failed save and a verified retry',()=>{
  const diagnostics=[];
  const {context,storage}=setup({recordDiagnostic:(event,details)=>diagnostics.push([event,details])});

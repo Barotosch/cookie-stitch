@@ -40,6 +40,13 @@ test('reduced motion has no waves; completion reveals the original colours and d
  const {ui,moves,effects,timers}=fixture({reduced:true});ui.show([rule('percent-100')]);
  assert.equal(moves.length,0);assert.equal(timers.at(-1).ms,3650);assert.ok(effects.some(x=>x.reveal===1));ui.dismiss();assert.equal(effects.at(-1).reveal,0);
 });
+test('completion for patterns with outlines names the cross-stitch milestone',()=>{
+ const {ui}=fixture();
+ ui.show([rule('percent-100')],{crossStitchesOnly:true});
+ assert.equal(ui.layer.querySelector('.milestone-kicker').textContent,'100% · Cross stitches');
+ assert.equal(ui.layer.querySelector('.milestone-message').textContent,'All cross stitches are done!');
+ assert.match(ui.layer.querySelector('.milestone-announcement').textContent,/Cross stitches/);
+});
 test('completion reveal frames become inert after the next touch cancels the celebration',()=>{
  const {ui,frames,effects}=fixture();ui.show([rule('percent-100')]);const lateFrame=frames.at(-1);ui.dismiss();const length=effects.length;lateFrame(1000);assert.equal(effects.length,length);
 });

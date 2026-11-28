@@ -43,7 +43,28 @@ body.focus-mode .focus-tools{position:absolute;display:flex;flex-direction:colum
 .focus-tools-toggle #focusToolName{font-weight:650}
 .focus-tools-toggle #focusToolsChevron{font-size:17px;margin-left:5px}
 .focus-tools.collapsed .focus-tools-panel{display:none}
-@media(max-width:700px){.focus-tools-panel{flex-direction:column;gap:3px;padding:8px}.focus-tools .mode-tools button{padding:0 8px;font-size:10px;gap:5px}.focus-tools .filter-toggle{border-left:0;border-top:1px solid #dfcfb8;width:100%;justify-content:center;padding:3px 0 0}.focus-tools .mode-tools button span:not([data-i18n]){font-size:16px}}
+.mode-tools button[hidden],.backstitch-panel[hidden]{display:none}
+.workspace{position:relative}
+.backstitch-panel{position:absolute;z-index:5;top:11px;left:26px;max-width:calc(100% - 148px)}
+.backstitch-options{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+.backstitch-options label{display:grid;gap:3px;font-size:11px;color:#65452c}
+.backstitch-options select,.backstitch-options button{min-height:38px;border:1px solid #ddcbb3;border-radius:6px;background:var(--white);color:var(--ink);font:inherit;padding:0 7px}
+.backstitch-options button{display:none;min-width:38px;font-size:19px}
+.backstitch-panel p{margin:5px 0 0;color:#65452c;font-size:11px;line-height:1.35}
+#backstitchCount{font-weight:600}
+body:not(.focus-mode) .backstitch-focus-hint{display:none}
+body.focus-mode .backstitch-panel{top:max(14px,env(safe-area-inset-top));left:13px;max-width:calc(100% - 130px);padding:10px 12px;border:1px solid #dfcfb8;border-radius:10px;background:#fffaf2f5;box-shadow:0 2px 10px #43291812}
+body.focus-mode .backstitch-options button{display:block}
+body.backstitch-mode .workspace-top .current-color,body.backstitch-mode .workspace-top .color-stats,body.backstitch-mode .coordinates,body.backstitch-mode .review-next{display:none}
+@media(max-width:640px){
+ .tools-row .mode-tools{flex-wrap:wrap}
+ body.backstitch-mode .workspace-top{height:98px}
+ body:not(.focus-mode) .backstitch-panel{left:54px;top:6px;max-width:calc(100% - 140px)}
+ body:not(.focus-mode) .backstitch-options{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ body:not(.focus-mode) .backstitch-options select{width:100%;min-width:0}
+ body.backstitch-mode .workspace-top .filter-toggle{max-width:74px;white-space:normal;flex-direction:column;justify-content:center;text-align:center}
+}
+@media(max-width:700px){.focus-tools-panel{flex-direction:column;gap:3px;padding:8px}.focus-tools .mode-tools{flex-wrap:wrap;justify-content:center;max-width:100%}.focus-tools .mode-tools button{padding:0 8px;font-size:10px;gap:5px}.focus-tools .filter-toggle{border-left:0;border-top:1px solid #dfcfb8;width:100%;justify-content:center;padding:3px 0 0}.focus-tools .mode-tools button span:not([data-i18n]){font-size:16px}}
 @media(max-width:400px){.focus-tools .mode-tools{display:grid;grid-template-columns:1fr 1fr;width:100%}.focus-tools-panel{min-width:260px}.focus-tools .mode-tools button{justify-content:center}}
 
 #storageWarning{position:fixed;bottom:12px;left:12px;right:12px;z-index:1000;background:#fff2d6;color:#512b18;border:2px solid #a55828;border-radius:12px;padding:14px;box-shadow:0 4px 24px #0003}#storageWarning[hidden]{display:none}#emergencyBackup{margin-left:12px;padding:10px;border:1px solid #714321;border-radius:8px;background:white;color:#512b18}
@@ -75,7 +96,7 @@ body.focus-mode .focus-tools{position:absolute;display:flex;flex-direction:colum
 
 .review-next{position:absolute;top:12px;left:36px;z-index:4;background:#fff8e9;color:#754000;border:2px solid #d47600;border-radius:12px;padding:10px;min-height:44px;max-width:calc(100% - 170px);font:600 13px system-ui;cursor:pointer}
 
-.chart-wrap:has(.review-next:not([hidden])) .chart-hint{display:none}
+body:not(.backstitch-mode) .chart-wrap:has(.review-next:not([hidden])) .chart-hint{display:none}
 
 .focus-collection{display:none;position:absolute;z-index:6;right:max(12px,env(safe-area-inset-right));top:calc(max(34px,env(safe-area-inset-top)) + 54px);width:46px;height:46px;border:1px solid #dfcfb8;border-radius:12px;background:#fffaf2f5;box-shadow:0 2px 10px #43291812;font-size:26px;cursor:pointer}
 body.focus-mode .focus-collection:not([hidden]){display:block}

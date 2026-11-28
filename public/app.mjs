@@ -1,11 +1,11 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.4';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.4';
-import {Progress,supplementProgress} from './progress.mjs?v=0.4.4';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.4';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.4';
-import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.4';
-import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.4';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.4';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.5';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.5';
+import {Progress,supplementProgress} from './progress.mjs?v=0.4.5';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.5';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.5';
+import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.5';
+import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.5';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.5';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
@@ -19,7 +19,7 @@ function collect(parked=false,viewedColor=null,cellIndex=null){
  const fresh=updateAchievements(progress,{ownAction:true,parked,viewedColor});updateCollection();if(!fresh.length)return;
  const notice=$('achievementNotice');clearTimeout(achievementTimer);notice.hidden=true;
  const origin=Number.isInteger(cellIndex)?{x:view.x+(cellIndex%pattern.width+.5)*view.size,y:view.y+(Math.floor(cellIndex/pattern.width)+.5)*view.size,color:pattern.palette[pattern.cells[cellIndex]].hex}:{};
- try{if(celebrations?.show(fresh,origin))return;}catch{celebrations?.dismiss();}
+ try{if(celebrations?.show(fresh,{...origin,crossStitchesOnly:Boolean(pattern.backstitches)}))return;}catch{celebrations?.dismiss();}
  notice.textContent='🍪 '+(fresh.length===1?fresh[0].name:t('cookiesNew',{count:fmt(fresh.length)}));notice.hidden=false;achievementTimer=setTimeout(()=>notice.hidden=true,6500);
 }
 function openCollection(){
@@ -34,14 +34,40 @@ function openCollection(){
 }
 let focused=false, centerOnResize=null;
 let counts, paletteButtons=[], pointers=new Map(), gesture=null, lastCell=null, touched=false;
-const modes={pan:t('panHint'),park:t('parkHint'),done:t('doneHint'),erase:t('eraseHint')};
+let backstitchColor=0;
+const modes={pan:t('panHint'),park:t('parkHint'),done:t('doneHint'),erase:t('eraseHint'),backstitch:t('backstitchHint')};
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4200);}
 function info(title,body){$('dialogContent').innerHTML=`<h2>${title}</h2>${body}`;$('infoDialog').showModal();}
-function setMode(next){if(!modes[next])return;celebrations?.dismiss();mode=next;canvas.dataset.mode=mode;document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===mode);b.setAttribute('aria-pressed',String(b.dataset.mode===mode));});$('modeHint').textContent=modes[mode];$('focusToolName').textContent=t(mode);}
+function setMode(next){
+ if(!modes[next]||(next==='backstitch'&&!progress?.segments.length))return;
+ celebrations?.dismiss();mode=next;canvas.dataset.mode=mode;
+ document.body.classList.toggle('backstitch-mode',mode==='backstitch');
+ document.querySelectorAll('[data-mode]').forEach(b=>{b.classList.toggle('active',b.dataset.mode===mode);b.setAttribute('aria-pressed',String(b.dataset.mode===mode));});
+ $('modeHint').textContent=modes[mode];$('focusToolName').textContent=t(mode);
+ updateBackstitchUI();requestDraw();
+}
+function updateBackstitchUI(){
+ const {segments,backstitchStates,backstitchColors,backstitchStrands}=progress;
+ $('backstitchPanel').hidden=mode!=='backstitch';
+ $('backstitchTotal').hidden=!segments.length;
+ if(!segments.length)return;
+ let selectedTotal=0,selectedDone=0,totalDone=0;
+ segments.forEach(({color},index)=>{
+  const done=backstitchStates[index];
+  totalDone+=done;
+  if(color===backstitchColor){selectedTotal++;selectedDone+=done;}
+ });
+ $('backstitchTotal').textContent=t('backstitchProgress',{done:fmt(totalDone),total:fmt(segments.length)});
+ $('backstitchCount').textContent=t('backstitchProgress',{done:fmt(selectedDone),total:fmt(selectedTotal)});
+ $('backstitchColor').value=String(backstitchColor);
+ $('backstitchStrands').value=String(backstitchStrands[backstitchColors.indexOf(backstitchColor)]);
+ $('backstitchStrands').disabled=stale;
+ $('backstitchUndo').disabled=stale||!progress.undoStack.length;
+}
 function updateSymbol(el,index,size){el.style.backgroundPosition=`-${index%15*size}px -${Math.floor(index/15)*size}px`;}
 function buildPalette(){
   const frag=document.createDocumentFragment();
-  pattern.palette.forEach((p,i)=>{const b=document.createElement('button');b.className='color-row';b.dataset.color=String(i);b.setAttribute('aria-pressed','false');b.innerHTML=`<span class="symbol"></span><span class="color-name">DMC ${p.dmc}<span class="color-label">${t('paletteTotal',{count:fmt(p.count)})}</span></span><span class="remaining"></span>`;updateSymbol(b.firstElementChild,i,32);b.onclick=()=>chooseColor(i);frag.append(b);paletteButtons.push(b);});
+  pattern.palette.forEach((p,i)=>{const b=document.createElement('button');b.className='color-row';b.dataset.color=String(i);b.setAttribute('aria-pressed','false');b.innerHTML=`<span class="symbol"></span><span class="color-name">DMC ${p.dmc}<span class="color-label">${t(pattern.backstitches?'paletteCrossTotal':'paletteTotal',{count:fmt(p.count)})}</span></span><span class="remaining"></span>`;updateSymbol(b.firstElementChild,i,32);b.onclick=()=>chooseColor(i);frag.append(b);paletteButtons.push(b);});
   $('palette').append(frag);
 }
 function chooseColor(i){if(!Number.isInteger(i)||i<0||i>=pattern.palette.length)return;celebrations?.dismiss();selected=i;if(!stale)collect(false,i);updateUI();requestDraw();queueSave();}
@@ -50,11 +76,12 @@ function updateUI(){
  $('activeDmc').textContent=`DMC ${p.dmc}`;updateSymbol($('activeSymbol'),selected,36);
  $('activeRemaining').textContent=fmt(remain);$('activeParked').textContent=fmt(counts.parked[selected]);$('activeDone').textContent=fmt(counts.done[selected]);
  $('totalPercent').textContent=percent(counts.totalDone/progress.totalStitches,2);
- $('totalCount').textContent=t('progressDone',{done:fmt(counts.totalDone),total:fmt(progress.totalStitches)});
+ $('totalCount').textContent=t(pattern.backstitches?'crossProgressDone':'progressDone',{done:fmt(counts.totalDone),total:fmt(progress.totalStitches)});
  $('progressFill').style.width=`${counts.totalDone/progress.totalStitches*100}%`;
  const pendingReview=progress.states.reduce((n,s)=>n+(s===4),0);$('reviewNext').hidden=!pendingReview;$('reviewNext').textContent=t('reviewCount',{count:fmt(pendingReview)});
  $('undo').disabled=!progress.undoStack.length||stale;$('redo').disabled=!progress.redoStack.length||stale;
- paletteButtons.forEach((b,i)=>{const p=pattern.palette[i],left=p.count-counts.done[i];b.classList.toggle('selected',i===selected);b.setAttribute('aria-pressed',String(i===selected));b.querySelector('.remaining').textContent=left?fmt(left):'✓';b.setAttribute('aria-label',t('paletteColor',{dmc:p.dmc,left:fmt(left),parked:fmt(counts.parked[i])}));});
+ paletteButtons.forEach((b,i)=>{const p=pattern.palette[i],left=p.count-counts.done[i];b.classList.toggle('selected',i===selected);b.setAttribute('aria-pressed',String(i===selected));b.querySelector('.remaining').textContent=left?fmt(left):'✓';b.setAttribute('aria-label',t(pattern.backstitches?'paletteCrossColor':'paletteColor',{dmc:p.dmc,left:fmt(left),parked:fmt(counts.parked[i])}));});
+ updateBackstitchUI();
 }
 function snapshotView(){return {size:view.size,x:view.x,y:view.y,color:selected,isolate};}
 function queueSave(){clearTimeout(saveTimer);if(stale)return;$('saveStatus').textContent=t('saving');saveTimer=setTimeout(save,300);}
@@ -135,6 +162,7 @@ function needsHighlightOutline(hex){
 }
 function draw(){
  if(!pattern||!symbols)return;
+ const workingBackstitch=mode==='backstitch';
  const s=view.size;ctx.clearRect(0,0,cw,ch);ctx.fillStyle='#f1e8d9';ctx.fillRect(0,0,cw,ch);
  const x0=Math.max(0,Math.floor((24-view.x)/s)),y0=Math.max(0,Math.floor((24-view.y)/s));
  const x1=Math.min(pattern.width,Math.ceil((cw-view.x)/s)),y1=Math.min(pattern.height,Math.ceil((ch-view.y)/s));
@@ -143,38 +171,45 @@ function draw(){
  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
   const idx=y*pattern.width+x,c=pattern.cells[idx],state=progress.states[idx],px=view.x+x*s,py=view.y+y*s;
   if(c===null)continue;
-  const dim=isolate&&c!==selected,alpha=state===2?(s>=9?.23:.3):dim?.18:1;
+  const dim=isolate&&c!==selected,alpha=workingBackstitch?(isolate?.24:.48):state===2?(s>=9?.23:.3):dim?.18:1;
   if(s>=9){ctx.globalAlpha=alpha+(1-alpha)*celebrationReveal;ctx.drawImage(symbols,(c%15)*48,Math.floor(c/15)*48,48,48,px,py,s+.2,s+.2);ctx.globalAlpha=1;}
   else{ctx.fillStyle=pattern.palette[c].hex;ctx.globalAlpha=alpha+(1-alpha)*celebrationReveal;ctx.fillRect(px,py,s+.2,s+.2);ctx.globalAlpha=1;}
-  if(state===1){ctx.fillStyle='#e3b74b55';ctx.fillRect(px,py,s,s);ctx.strokeStyle='#b88321';ctx.lineWidth=s>=12?1.7:.8;ctx.strokeRect(px+1,py+1,s-2,s-2);if(s>=16){ctx.fillStyle='#b88321';ctx.beginPath();ctx.moveTo(px+s-1,py+1);ctx.lineTo(px+s-1,py+7);ctx.lineTo(px+s-7,py+1);ctx.fill();}}
-  if(state===2&&s>=10){ctx.globalAlpha=1-celebrationReveal;ctx.strokeStyle='#6b472d';ctx.lineWidth=Math.max(1.5,s/12);ctx.beginPath();ctx.moveTo(px+s*.24,py+s*.53);ctx.lineTo(px+s*.43,py+s*.72);ctx.lineTo(px+s*.78,py+s*.29);ctx.stroke();ctx.globalAlpha=1;}
+  if(!workingBackstitch&&state===1){ctx.fillStyle='#e3b74b55';ctx.fillRect(px,py,s,s);ctx.strokeStyle='#b88321';ctx.lineWidth=s>=12?1.7:.8;ctx.strokeRect(px+1,py+1,s-2,s-2);if(s>=16){ctx.fillStyle='#b88321';ctx.beginPath();ctx.moveTo(px+s-1,py+1);ctx.lineTo(px+s-1,py+7);ctx.lineTo(px+s-7,py+1);ctx.fill();}}
+  if(!workingBackstitch&&state===2&&s>=10){ctx.globalAlpha=1-celebrationReveal;ctx.strokeStyle='#6b472d';ctx.lineWidth=Math.max(1.5,s/12);ctx.beginPath();ctx.moveTo(px+s*.24,py+s*.53);ctx.lineTo(px+s*.43,py+s*.72);ctx.lineTo(px+s*.78,py+s*.29);ctx.stroke();ctx.globalAlpha=1;}
  }
  if(s>=8){ctx.beginPath();for(let x=x0;x<=x1;x++){const px=view.x+x*s;ctx.moveTo(px,Math.max(24,view.y+y0*s));ctx.lineTo(px,view.y+y1*s);}for(let y=y0;y<=y1;y++){const py=view.y+y*s;ctx.moveTo(Math.max(24,view.x+x0*s),py);ctx.lineTo(view.x+x1*s,py);}ctx.lineWidth=s>=32?2.6:2;ctx.strokeStyle='#fffdf4b3';ctx.stroke();ctx.lineWidth=s>=32?1.3:1;ctx.strokeStyle='#493726a6';ctx.stroke();}
  ctx.beginPath();for(let x=Math.ceil(x0/10)*10;x<=x1;x+=10){const px=view.x+x*s;ctx.moveTo(px,view.y+y0*s);ctx.lineTo(px,view.y+y1*s);}for(let y=Math.ceil(y0/10)*10;y<=y1;y+=10){const py=view.y+y*s;ctx.moveTo(view.x+x0*s,py);ctx.lineTo(view.x+x1*s,py);}ctx.lineWidth=s>=32?5:s>=8?3.8:1.6;ctx.strokeStyle='#fffdf4dd';ctx.stroke();ctx.lineWidth=s>=32?3:s>=8?2.2:.8;ctx.strokeStyle=s>=8?'#38261ee6':'#795a3d99';ctx.stroke();
- if(isolate&&s>=4&&needsHighlightOutline(pattern.palette[selected].hex)){
+ if(!workingBackstitch&&isolate&&s>=4&&needsHighlightOutline(pattern.palette[selected].hex)){
   ctx.strokeStyle='#f00024';ctx.lineWidth=Math.max(.8,Math.min(1.8,s*.065));const inset=Math.max(1,s*.08);
   ctx.beginPath();for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=y*pattern.width+x;if(pattern.cells[i]!==selected||![0,3].includes(progress.states[i]))continue;ctx.rect(view.x+x*s+inset,view.y+y*s+inset,s-2*inset,s-2*inset);}ctx.stroke();
  }
- if(pattern.backstitches){
+ if(progress.segments.length){
   ctx.save();
   ctx.lineCap='round';
-  for(const {x1:ax,y1:ay,x2:bx,y2:by,color} of pattern.backstitches){
-   if(Math.max(ax,bx)<x0||Math.min(ax,bx)>x1||Math.max(ay,by)<y0||Math.min(ay,by)>y1)continue;
-   ctx.globalAlpha=isolate&&color!==selected?.25:1;
-   ctx.beginPath();
-   ctx.moveTo(view.x+ax*s,view.y+ay*s);
-   ctx.lineTo(view.x+bx*s,view.y+by*s);
-   ctx.strokeStyle='#fffaf1';
-   ctx.lineWidth=Math.max(2,s*.39);
-   ctx.stroke();
-   ctx.strokeStyle=pattern.palette[color].hex;
-   ctx.lineWidth=Math.max(1,s*.23);
-   ctx.stroke();
+  const activeColor=workingBackstitch?backstitchColor:selected;
+  for(const layer of workingBackstitch?['done','open']:['all']){
+   ctx.setLineDash(layer==='done'?[Math.max(2,s*.19),Math.max(2,s*.24)]:[]);
+   for(const [index,{x1:ax,y1:ay,x2:bx,y2:by,color}] of progress.segments.entries()){
+    if(layer!=='all'&&Boolean(progress.backstitchStates[index])!==(layer==='done'))continue;
+    if(Math.max(ax,bx)<x0||Math.min(ax,bx)>x1||Math.max(ay,by)<y0||Math.min(ay,by)>y1)continue;
+    ctx.globalAlpha=isolate&&color!==activeColor?.25:layer==='done'?.6:1;
+    ctx.beginPath();
+    ctx.moveTo(view.x+ax*s,view.y+ay*s);
+    ctx.lineTo(view.x+bx*s,view.y+by*s);
+    ctx.strokeStyle='#fffaf1';
+    ctx.lineWidth=Math.max(2,s*.39);
+    ctx.stroke();
+    ctx.strokeStyle=layer==='done'?'#426c58':pattern.palette[color].hex;
+    ctx.lineWidth=Math.max(1,s*.23);
+    ctx.stroke();
+   }
   }
   ctx.restore();
  }
- for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=y*pattern.width+x;if(progress.states[i]!==3)continue;const px=view.x+(x+.5)*s,py=view.y+(y+.5)*s,r=Math.max(3,Math.min(s*.35,11));ctx.fillStyle=pattern.palette[pattern.cells[i]].hex;ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.strokeStyle='#38261e';ctx.lineWidth=1.5;ctx.stroke();if(s>=18){ctx.fillStyle='#fff';ctx.strokeStyle='#38261e';ctx.lineWidth=2;ctx.font=`bold ${Math.min(16,s*.6)}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.strokeText('⚑',px,py);ctx.fillText('⚑',px,py);}}
- for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){if(progress.states[y*pattern.width+x]!==4)continue;const px=view.x+x*s,py=view.y+y*s;ctx.strokeStyle='#fff';ctx.lineWidth=5;ctx.strokeRect(px+2,py+2,Math.max(1,s-4),Math.max(1,s-4));ctx.strokeStyle='#d47600';ctx.lineWidth=2;ctx.strokeRect(px+2,py+2,Math.max(1,s-4),Math.max(1,s-4));if(s>=18){ctx.fillStyle='#d47600';ctx.font='bold 14px sans-serif';ctx.textAlign='center';ctx.fillText('?',px+s/2,py+s*.7);}}
+ if(!workingBackstitch){
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=y*pattern.width+x;if(progress.states[i]!==3)continue;const px=view.x+(x+.5)*s,py=view.y+(y+.5)*s,r=Math.max(3,Math.min(s*.35,11));ctx.fillStyle=pattern.palette[pattern.cells[i]].hex;ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.strokeStyle='#38261e';ctx.lineWidth=1.5;ctx.stroke();if(s>=18){ctx.fillStyle='#fff';ctx.strokeStyle='#38261e';ctx.lineWidth=2;ctx.font=`bold ${Math.min(16,s*.6)}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.strokeText('⚑',px,py);ctx.fillText('⚑',px,py);}}
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){if(progress.states[y*pattern.width+x]!==4)continue;const px=view.x+x*s,py=view.y+y*s;ctx.strokeStyle='#fff';ctx.lineWidth=5;ctx.strokeRect(px+2,py+2,Math.max(1,s-4),Math.max(1,s-4));ctx.strokeStyle='#d47600';ctx.lineWidth=2;ctx.strokeRect(px+2,py+2,Math.max(1,s-4),Math.max(1,s-4));if(s>=18){ctx.fillStyle='#d47600';ctx.font='bold 14px sans-serif';ctx.textAlign='center';ctx.fillText('?',px+s/2,py+s*.7);}}
+ }
  ctx.restore();
  ctx.fillStyle='#fbf6edf5';ctx.fillRect(0,0,cw,24);ctx.fillRect(0,0,24,ch);ctx.font='9px -apple-system, sans-serif';ctx.fillStyle='#a08569';ctx.textAlign='center';ctx.textBaseline='middle';
  const step=s<3?100:s<9?50:10;
@@ -194,6 +229,25 @@ function drawMini(){
 }
 function localPoint(e){const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
 function cellAt(p){const x=Math.floor((p.x-view.x)/view.size),y=Math.floor((p.y-view.y)/view.size);return p.x>=24&&p.y>=24&&x>=0&&x<pattern.width&&y>=0&&y<pattern.height?{x,y,index:y*pattern.width+x}:null;}
+function markBackstitch(p){
+ if(stale){toast(t('changedElsewhere'));return;}
+ if(p.x<24||p.y<24||p.x>=cw||p.y>=ch)return;
+ if(view.size<12){toast(t('zoomToMark'));return;}
+ const x=(p.x-view.x)/view.size,y=(p.y-view.y)/view.size;
+ let closest=-1,distance=Infinity,second=Infinity;
+ for(const [index,{x1,y1,x2,y2,color}] of progress.segments.entries()){
+  if(color!==backstitchColor)continue;
+  const dx=x2-x1,dy=y2-y1;
+  const along=Math.max(0,Math.min(1,((x-x1)*dx+(y-y1)*dy)/(dx*dx+dy*dy)));
+  const d=Math.hypot(x-x1-along*dx,y-y1-along*dy)*view.size;
+  if(d<distance){second=distance;distance=d;closest=index;}
+  else if(d<second)second=d;
+ }
+ if(distance>Math.min(9,view.size*.36)||second-distance<2){toast(t('backstitchAim'));return;}
+ progress.begin();
+ progress.setBackstitch(closest,!progress.backstitchStates[closest]);
+ if(progress.commit()){changedProgress('backstitch');updateUI();}
+}
 function paint(cell){if(!cell)return;const target=mode==='done'?2:0;if(progress.set(cell.index,target,selected))touched=true;}
 function paintLine(a,b){if(!b)return;if(!a){paint(b);return;}const dx=b.x-a.x,dy=b.y-a.y,steps=Math.max(Math.abs(dx),Math.abs(dy));for(let j=0;j<=steps;j++){const x=Math.round(a.x+dx*(steps?j/steps:0)),y=Math.round(a.y+dy*(steps?j/steps:0));paint({x,y,index:y*pattern.width+x});}}
 function pinchStart(){const pts=[...pointers.values()];if(pts.length<2)return;if(progress.pending)progress.cancel();lastCell=null;const a=pts[0],b=pts[1];const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};gesture={kind:'pinch',distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),size:view.size,anchorX:(mid.x-view.x)/view.size,anchorY:(mid.y-view.y)/view.size};requestDraw();}
@@ -202,7 +256,7 @@ canvas.addEventListener('pointerdown',e=>{
  if(pointers.size>1){pinchStart();return;}
  if(gesture?.kind==='blocked')return;
  touched=false;
- if(mode==='pan'){gesture={kind:'pan',start:p,origin:{...view},moved:false};canvas.style.cursor='grabbing';return;}
+ if(mode==='pan'||mode==='backstitch'){gesture={kind:'pan',tool:mode,start:p,origin:{...view},moved:false};canvas.style.cursor='grabbing';return;}
  if(stale){toast(t('changedElsewhere'));gesture={kind:'blocked'};return;}
  if(view.size<12){toast(t('zoomToMark'));gesture={kind:'blocked'};return;}
  if(mode==='park'){gesture={kind:'park',start:p,cell:cellAt(p),moved:false};return;}
@@ -220,7 +274,12 @@ function pointerEnd(e,cancelled=false){
  if(!pointers.has(e.pointerId))return;const p=pointers.get(e.pointerId);pointers.delete(e.pointerId);
  if(gesture?.kind==='paint'){if(cancelled)progress.cancel();else if(progress.commit()){changedProgress('paint');collect(false,null,progress.undoStack.at(-1)?.at(-1)?.[0]);updateUI();}else if(!touched)toast(t('noOpenStitches'));}
  if(gesture?.kind==='park'&&!cancelled&&!gesture.moved){const c=cellAt(p);if(c&&c.index===gesture.cell?.index){progress.begin();const parked=progress.states[c.index]===3;const changed=progress.set(c.index,parked?0:3,selected);progress.commit();if(changed){changedProgress('park');collect(!parked,null,c.index);updateUI();toast(parked?t('threadPickedUp'):t('threadParked'));}else toast(t('chooseOpenSquare'));}}
- if(gesture?.kind==='pan'&&!gesture.moved&&!cancelled){const cell=cellAt(p);if(cell)chooseColor(pattern.cells[cell.index]);}
+ if(gesture?.kind==='pan'&&!gesture.moved&&!cancelled){
+  if(gesture.tool==='backstitch'){
+   const end=localPoint(e);
+   if(Math.hypot(end.x-gesture.start.x,end.y-gesture.start.y)<=5)markBackstitch(end);
+  }else{const cell=cellAt(p);if(cell)chooseColor(pattern.cells[cell.index]);}
+ }
  if(pointers.size){gesture={kind:'blocked'};}else{gesture=null;lastCell=null;canvas.style.cursor='';queueSave();}
  requestDraw();
 }
@@ -228,11 +287,11 @@ canvas.addEventListener('pointerup',e=>pointerEnd(e));canvas.addEventListener('p
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 function zoom(factor,p={x:cw/2,y:ch/2}){if(!pattern||pointers.size)return;celebrations?.dismiss();const old=view.size;view.size=Math.max(.5,Math.min(64,old*factor));view.x=p.x-(p.x-view.x)/old*view.size;view.y=p.y-(p.y-view.y)/old*view.size;clampView();requestDraw();queueSave();}
 canvas.addEventListener('wheel',e=>{e.preventDefault();if(!pattern||pointers.size)return;celebrations?.dismiss();if(e.ctrlKey||e.metaKey)zoom(Math.exp(-e.deltaY*.012),localPoint(e));else{view.x-=e.deltaX;view.y-=e.deltaY;clampView();requestDraw();queueSave();}},{passive:false});
-function fit(){if(!pattern)return;setMode('pan');view.size=Math.max(.5,Math.min((cw-80)/pattern.width,(ch-80)/pattern.height));view.x=(cw-pattern.width*view.size)/2+12;view.y=(ch-pattern.height*view.size)/2+12;requestDraw();queueSave();}
+function fit(){if(!pattern)return;if(mode!=='backstitch')setMode('pan');view.size=Math.max(.5,Math.min((cw-80)/pattern.width,(ch-80)/pattern.height));view.x=(cw-pattern.width*view.size)/2+12;view.y=(ch-pattern.height*view.size)/2+12;requestDraw();queueSave();}
 function navigateMini(e){celebrations?.dismiss();const r=mini.getBoundingClientRect(),x=Math.max(0,Math.min(pattern.width,(e.clientX-r.left)/r.width*pattern.width)),y=Math.max(0,Math.min(pattern.height,(e.clientY-r.top)/r.height*pattern.height));view.x=cw/2-x*view.size;view.y=ch/2-y*view.size;clampView();requestDraw();queueSave();}
 mini.addEventListener('pointerdown',e=>{if(!pattern)return;e.preventDefault();mini.setPointerCapture(e.pointerId);navigateMini(e);});mini.addEventListener('pointermove',e=>{if(mini.hasPointerCapture(e.pointerId))navigateMini(e);});
 function changeHistory(kind){if(stale||!progress||pointers.size)return;celebrations?.dismiss();if(progress[kind]()){changedProgress(kind);updateUI();requestDraw();}}
-function nextColor(){const start=selected;for(let j=1;j<=pattern.palette.length;j++){const i=(start+j)%pattern.palette.length;if(pattern.palette[i].count-counts.done[i]>0){chooseColor(i);paletteButtons[i].scrollIntoView({block:'nearest'});toast(t('continueDmc',{dmc:pattern.palette[i].dmc}));return;}}toast(t('allDone'));}
+function nextColor(){const start=selected;for(let j=1;j<=pattern.palette.length;j++){const i=(start+j)%pattern.palette.length;if(pattern.palette[i].count-counts.done[i]>0){chooseColor(i);paletteButtons[i].scrollIntoView({block:'nearest'});toast(t('continueDmc',{dmc:pattern.palette[i].dmc}));return;}}toast(t(pattern.backstitches?'allCrossesDone':'allDone'));}
 function downloadProjectBackup(backup,prefix='cookie-stitch-project'){
  const content=exportProject(currentPackage,backup);
  const url=URL.createObjectURL(new Blob([content],{type:'application/json'}));
@@ -344,6 +403,25 @@ function bind(){
  $('focusToggle').onclick=()=>setFocused(!focused);
  $('focusToolsToggle').onclick=()=>{const collapsed=$('focusTools').classList.toggle('collapsed');$('focusToolsToggle').setAttribute('aria-expanded',String(!collapsed));$('focusToolsChevron').textContent=collapsed?'⌃':'⌄';};
  document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{if(pointers.size)return;setMode(b.dataset.mode);});
+ const {backstitchColors}=progress;
+ backstitchColor=backstitchColors[0]??0;
+ document.querySelectorAll('[data-mode="backstitch"]').forEach(button=>{button.hidden=!backstitchColors.length;});
+ $('backstitchColor').replaceChildren(...backstitchColors.map(color=>{
+  const option=document.createElement('option');option.value=String(color);option.textContent=`DMC ${pattern.palette[color].dmc}`;return option;
+ }));
+ $('backstitchColor').onchange=event=>{
+  const color=Number(event.target.value);
+  if(!pointers.size&&backstitchColors.includes(color))backstitchColor=color;
+  updateBackstitchUI();requestDraw();
+ };
+ $('backstitchStrands').onchange=event=>{
+  if(!stale&&!pointers.size){
+   progress.begin();progress.setStrands(backstitchColor,Number(event.target.value));
+   if(progress.commit())changedProgress('backstitch-strands');
+  }
+  updateBackstitchUI();
+ };
+ $('backstitchUndo').onclick=()=>changeHistory('undo');
  const changeHighlight=e=>{celebrations?.dismiss();isolate=e.target.checked;$('isolate').checked=isolate;$('focusIsolate').checked=isolate;requestDraw();queueSave();};
  $('isolate').onchange=changeHighlight;$('focusIsolate').onchange=changeHighlight;
  $('colorSearch').oninput=()=>{const q=$('colorSearch').value.trim().toLowerCase().replace(/^dmc\s*/, '').trim();let hits=0;paletteButtons.forEach((b,i)=>{b.hidden=!pattern.palette[i].dmc.toLowerCase().includes(q);b.style.display=b.hidden?'none':'';if(!b.hidden)hits++;});let empty=$('noColors');if(!hits&&!empty){empty=document.createElement('p');empty.id='noColors';empty.className='empty-palette';empty.textContent=t('noColors');$('palette').append(empty);}else if(hits&&empty)empty.remove();};
@@ -373,6 +451,8 @@ function bind(){
    const safeView=new Progress(pattern).restore(backup);
    restoredBackup={...backup,view:safeView};
    $('restoreSummary').textContent=t('restoreSummary',{done:fmt(backup.done.length),parked:fmt(backup.parked?.length||0)});
+   if(pattern.backstitches)$('restoreSummary').textContent+=' '+(backup.version===5?
+    t('backstitchBackupCount',{done:fmt(backup.backstitchDone.length)}):t('legacyBackstitchRestore'));
    $('restoreDialog').showModal();
   }catch(error){
    info(t('restoreFailed'),'<p></p>');
@@ -476,10 +556,15 @@ async function start(){
  const welcomeStore=new ProjectStore(localStorage,pattern), welcomeProgress=new Progress(pattern);
  try{
   const raw=welcomeStore.read();welcomeProgress.restore(raw===null?currentPackage.progress:JSON.parse(raw));
-  const done=welcomeProgress.backup().done.length,total=welcomeProgress.totalStitches;
+  const backup=welcomeProgress.backup(),done=backup.done.length,total=welcomeProgress.totalStitches;
   $('welcomeProgressFill').style.width=`${done/total*100}%`;
-  $('welcomeProgressText').textContent=`${t('progressCount',{done:fmt(done),total:fmt(total)})} · ${percent(done/total,1)}`;
+  $('welcomeProgressText').textContent=`${t(pattern.backstitches?'crossProgressCount':'progressCount',{done:fmt(done),total:fmt(total)})} · ${percent(done/total,1)}`;
+  $('welcomeBackstitchProgress').hidden=!welcomeProgress.segments.length;
+  if(welcomeProgress.segments.length)$('welcomeBackstitchProgress').textContent=t('backstitchProgress',{
+   done:fmt(backup.backstitchDone.length),total:fmt(welcomeProgress.segments.length)
+  });
  }catch{
+  $('welcomeBackstitchProgress').hidden=true;
   $('welcomeProgressText').textContent=t('checkProgress');
   $('continueProject').textContent=t('checkProject');
  }

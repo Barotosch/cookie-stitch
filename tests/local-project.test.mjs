@@ -38,3 +38,41 @@ test('backstitch geometry round trips and must agree when restoring the same PDF
  assert.throws(()=>validateProject({...project,version:2}),error=>error.code==='invalidPattern');
  assert.throws(()=>validateProject({...project,pattern:{...pattern,backstitches:[]}}),error=>error.code==='invalidPattern');
 });
+
+test('backstitch work round trips by segment and older backups preserve it',()=>{
+ const project=structuredClone(pkg),{pattern}=project;
+ project.version=3;
+ const first={x1:0,y1:1,x2:2.5,y2:3,color:0},reversed={x1:2.5,y1:3,x2:0,y2:1,color:0};
+ const second={x1:2,y1:1,x2:3,y2:3,color:1};
+ pattern.backstitches=[first,reversed,second];
+ const older=validateProject(project).progress;
+ assert.equal(older.version,4);
+ const progress=new Progress(pattern);
+ progress.restore(older);
+ assert.equal(progress.segments.length,2);
+ progress.begin();progress.setBackstitch(0,true);progress.commit();
+ progress.begin();progress.setStrands(0,2);progress.commit();
+ assert.equal(progress.undo(),true);
+ assert.deepEqual(progress.backup().backstitchStrands,[]);
+ assert.equal(progress.redo(),true);
+ const saved=JSON.parse(exportProject(project,progress.backup())).progress;
+ assert.deepEqual(saved.backstitchDone,['0:0:1:2.5:3']);
+ assert.deepEqual(saved.backstitchStrands,[[0,2]]);
+ const reopened=new Progress({...pattern,backstitches:[second,reversed]});
+ reopened.restore(saved);
+ assert.deepEqual([...reopened.backstitchStates],[0,1]);
+ reopened.restore({...older,done:[]});
+ assert.deepEqual(reopened.backup().done,[]);
+ assert.deepEqual(reopened.backup().backstitchDone,saved.backstitchDone);
+ assert.deepEqual(reopened.backup().backstitchStrands,saved.backstitchStrands);
+ for(const malformed of [{backstitchDone:['unknown']},{backstitchDone:[...saved.backstitchDone,...saved.backstitchDone]},
+  {backstitchStrands:[[0,7]]},{backstitchStrands:[[0,1],[0,2]]}]){
+  assert.throws(()=>reopened.restore({...saved,...malformed}),error=>error.code==='invalidBackstitchProgress');
+ }
+ reopened.restore({...saved,backstitchDone:[],backstitchStrands:[]});
+ assert.deepEqual(reopened.backup().backstitchDone,[]);
+ assert.deepEqual(reopened.backup().backstitchStrands,[]);
+ assert.equal(reopened.undo(),true);
+ assert.deepEqual(reopened.backup().backstitchDone,saved.backstitchDone);
+ assert.deepEqual(reopened.backup().backstitchStrands,saved.backstitchStrands);
+});
