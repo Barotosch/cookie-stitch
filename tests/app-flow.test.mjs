@@ -6,8 +6,9 @@ import {celebrationFor,drawMilestoneCookie} from '../public/celebrations.mjs';
 import {Progress,supplementProgress} from '../public/progress.mjs';
 import {availableRules,updateAchievements} from '../public/achievements.mjs';
 import {ProjectStore,StorageConflict} from '../public/project-store.mjs';
-import {exportProject,MAX_FILE_BYTES,minimapRect} from '../public/local-project.mjs';
+import {exportProject,MAX_FILE_BYTES,minimapRect,validateProject,sameBackupTemplate} from '../public/local-project.mjs';
 import * as i18n from '../public/i18n.mjs';
+import {diagnosticError} from '../public/diagnostics.mjs';
 const source=readFileSync(new URL('../public/app.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/bindLanguage\('welcomeLanguage'\);\s*prepareOffline\(\);\s*start\(\);\s*$/,'');
 const pattern={id:'ui-test',sourceHash:'a'.repeat(64),width:2,height:2,cells:[0,1,0,1],palette:[{dmc:'310',hex:'#000000',count:2},{dmc:'300',hex:'#b37b33',count:2}]};
 function setup(overrides={}){
@@ -16,7 +17,7 @@ function setup(overrides={}){
  nodes.set('projectLanguage',node());
  for(const match of source.matchAll(/\$\('([^']+)'\)/g)){if(!match[1].includes(' '))nodes.set(match[1],node());}
  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
- const context=vm.createContext({...i18n,celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,MAX_FILE_BYTES,exportProject,minimapRect,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
+ const context=vm.createContext({...i18n,diagnosticError,recordDiagnostic(){},progressInventory(){return {};},celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,MAX_FILE_BYTES,exportProject,minimapRect,validateProject,sameBackupTemplate,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
  vm.runInContext(source,context);
  vm.runInContext(`pattern=${JSON.stringify(pattern)};progress=new Progress(pattern);counts=progress.counts();`,context);
  return {context,nodes,events,storage};
@@ -29,6 +30,31 @@ test('palette buttons call the achievement integration with the viewed colour',(
 test('failed active project load still leaves the project picker enabled',async()=>{
  const {context,nodes}=setup({loadLocalProject:async()=>{throw Error('Damaged active project');}});
  await vm.runInContext('start()',context);assert.equal(nodes.get('chooseProject').disabled,false);assert.equal(nodes.get('localError').textContent,'Could not open the project. Please try again.');
+});
+test('diagnostics distinguish a committed edit, a failed save and a verified retry',()=>{
+ const diagnostics=[];
+ const {context,storage}=setup({recordDiagnostic:(event,details)=>diagnostics.push([event,details])});
+ vm.runInContext(`projectStore=new ProjectStore(localStorage,pattern);progress.states[0]=2;changedProgress('paint');`,context);
+ const setItem=storage.setItem;
+ storage.setItem=()=>{throw new Error('test write failure');};
+ vm.runInContext(`save('background');`,context);
+ assert.equal(storage.getItem('stichzeit:'+pattern.id),null);
+ storage.setItem=setItem;
+ vm.runInContext(`save('background');`,context);
+ assert.deepEqual(diagnostics.map(([event])=>event),['progress-awaiting-save','save-failed','save-verified']);
+ assert.equal(diagnostics[1][1].pending,true);
+ assert.equal(diagnostics[2][1].done,1);
+ assert.deepEqual(JSON.parse(storage.getItem('stichzeit:'+pattern.id)).done,[0]);
+});
+test('a quota error frees diagnostic space before retrying a progress write once',()=>{
+ const diagnostics=[];
+ const {context,storage}=setup({recordDiagnostic:event=>diagnostics.push(event),releaseDiagnosticStorage:()=>{storage.setItem=setItem;return true;}});
+ vm.runInContext(`projectStore=new ProjectStore(localStorage,pattern);progress.states[0]=2;changedProgress('paint');`,context);
+ const setItem=storage.setItem;
+ storage.setItem=()=>{throw new DOMException('quota','QuotaExceededError');};
+ vm.runInContext(`save('background');`,context);
+ assert.deepEqual(diagnostics,['progress-awaiting-save','save-retry-after-quota','save-verified']);
+ assert.deepEqual(JSON.parse(storage.getItem('stichzeit:'+pattern.id)).done,[0]);
 });
 test('lock failure shows a readable explanation and never seeds browser progress',async()=>{
  const pkg={pattern,progress:new Progress(pattern).backup(),symbols:'test',overview:'test'};
@@ -128,6 +154,29 @@ test('opening a project chooses the first unfinished colour unless a colour was 
  }
 });
 
+test('the project menu offers prepared progress only when it can add stitches or review marks',()=>{
+ const {context,nodes}=setup();
+ const visible=()=>{
+  vm.runInContext('showProjectMenu(true)',context);
+  return !nodes.get('supplementProgress').hidden;
+ };
+ vm.runInContext('currentPackage={progress:new Progress(pattern).backup()}',context);
+ assert.equal(visible(),false);
+ vm.runInContext('currentPackage.progress.done=[1]; progress.states[1]=4',context);
+ assert.equal(visible(),true);
+ vm.runInContext('stale=true',context);
+ assert.equal(visible(),false);
+ vm.runInContext('stale=false;progress.states[1]=2',context);
+ assert.equal(visible(),false);
+ vm.runInContext('currentPackage.progress.review=[2]',context);
+ assert.equal(visible(),true);
+ vm.runInContext('progress.states[2]=4',context);
+ assert.equal(visible(),false);
+ nodes.get('projectRecovery').open=true;
+ vm.runInContext('showProjectMenu(false)',context);
+ assert.equal(nodes.get('projectRecovery').open,false);
+});
+
 test('adding prepared progress waits for confirmation, preserves existing stitches and can be undone',()=>{
  const {context,nodes,storage}=setup();
  vm.runInContext(`
@@ -200,7 +249,7 @@ test('returning to a cached workspace cannot repair progress on a replaced proje
  nodes.get('continueProject').onclick();
  await started;
  assert.equal(vm.runInContext('recoveryNeeded',context),true);
- events.get('pagehide')();
+ events.get('pagehide')({persisted:true});
  installed=false;
  const replacement=new Progress({...pattern,sourceHash:'b'.repeat(64)});
  const newState=JSON.stringify(replacement.backup());

@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.3.5';
-import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements} from './achievements.mjs?v=0.3.5';
+import {AppError} from './i18n.mjs?v=0.4.4';
+import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements,stitchCount} from './achievements.mjs?v=0.4.4';
 // Keep only view settings the workspace can use, including on direct backup restore.
 function safeView(view,colourCount){
  const result={};
@@ -16,6 +16,7 @@ function safeView(view,colourCount){
 export class Progress {
   constructor(pattern) {
     this.pattern = pattern;
+    this.totalStitches = stitchCount(pattern);
     this.achievements=emptyAchievements();
     this.states = new Uint8Array(pattern.cells.length);
     this.undoStack = [];
@@ -26,7 +27,7 @@ export class Progress {
   set(index, state, color) {
     if (!this.pending) throw new AppError('noActiveChange');
     if (!Number.isInteger(index) || index < 0 || index >= this.states.length || ![0,1,2,3,4].includes(state)) return false;
-    if (this.pattern.cells[index] !== color || ([1,3].includes(state) && this.states[index] === 2)) return false;
+    if (this.pattern.cells[index] === null || this.pattern.cells[index] !== color || ([1,3].includes(state) && this.states[index] === 2)) return false;
     if (this.states[index] === state) return false;
     if (!this.pending.has(index)) this.pending.set(index, this.states[index]);
     this.states[index] = state;
@@ -61,7 +62,7 @@ export class Progress {
     const next=new Uint8Array(this.states.length), seen=new Set();
     for (const [list,state] of [[data.planned,1],[data.done,2],[(data.version>=2?data.parked:[]),3],[(data.version>=4?data.review:[]),4]]) {
       if (list.length>next.length) throw new AppError('invalidStitchList');
-      for (const i of list) { if (!Number.isInteger(i)||i<0||i>=next.length||seen.has(i)) throw new AppError('invalidStitch'); seen.add(i); next[i]=state; }
+      for (const i of list) { if (!Number.isInteger(i)||i<0||i>=next.length||this.pattern.cells[i]===null||seen.has(i)) throw new AppError('invalidStitch'); seen.add(i); next[i]=state; }
     }
     const incoming=data.version>=3?validateAchievements(data.achievements):emptyAchievements();
     if(incoming.seenColors.some(i=>i>=this.pattern.palette.length))throw new AppError('invalidSeenColor');

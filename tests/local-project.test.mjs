@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync,readdirSync} from 'node:fs';import {exportProject,validateProject} from '../public/local-project.mjs';import {Progress} from '../public/progress.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync,readdirSync} from 'node:fs';import {exportProject,sameBackupTemplate,validateProject} from '../public/local-project.mjs';import {Progress} from '../public/progress.mjs';
 import {PUBLIC_FILES} from '../package-tools.mjs';
 import {fixture as pkg} from './fixture.mjs';
 test('synthetic project round trips with exact progress, parking and collection metadata',()=>{const project=validateProject(pkg),p=new Progress(project.pattern);p.restore(project.progress);const b=validateProject(JSON.parse(JSON.stringify({...project,progress:p.backup()})));assert.deepEqual(b.progress.done,project.progress.done);assert.deepEqual(b.progress.parked,project.progress.parked||[]);assert.equal(b.pattern.cells.length,120);assert.equal(b.progress.review.length,1);assert.equal(b.progress.done.length,3);});
@@ -17,4 +17,24 @@ test('project export and import preserve alphanumeric and named DMC codes',()=>{
   project.pattern.palette[0].dmc=dmc;
   assert.throws(()=>validateProject(project));
  }
+});
+
+test('backstitch geometry round trips and must agree when restoring the same PDF',()=>{
+ const project=structuredClone(pkg),pattern=project.pattern;
+ project.version=3;
+ pattern.id='pdf-'+pattern.sourceHash;
+ pattern.backstitches=[{x1:0,y1:1,x2:2.5,y2:3,color:0}];
+ project.progress=new Progress(pattern).backup();
+ const incoming=validateProject(JSON.parse(exportProject(project,project.progress)));
+ assert.deepEqual(incoming.pattern.backstitches,pattern.backstitches);
+ assert.equal(sameBackupTemplate(project,incoming),true);
+ incoming.pattern.backstitches[0].x2=2;
+ assert.equal(sameBackupTemplate(project,incoming),false);
+ for(const [key,value] of [['x1',-1],['y2',pattern.height+1],['color',pattern.palette.length],['x2','2.5']]){
+  const invalid=structuredClone(project);
+  invalid.pattern.backstitches[0][key]=value;
+  assert.throws(()=>validateProject(invalid),error=>error.code==='invalidPattern');
+ }
+ assert.throws(()=>validateProject({...project,version:2}),error=>error.code==='invalidPattern');
+ assert.throws(()=>validateProject({...project,pattern:{...pattern,backstitches:[]}}),error=>error.code==='invalidPattern');
 });

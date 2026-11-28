@@ -9,6 +9,7 @@ import {ProjectStore} from '../public/project-store.mjs';
 import {Progress} from '../public/progress.mjs';
 import {availableRules} from '../public/achievements.mjs';
 import * as i18n from '../public/i18n.mjs';
+import {diagnosticError} from '../public/diagnostics.mjs';
 
 const source=readFileSync(new URL('../public/local-boot.mjs',import.meta.url),'utf8')
  .replace(/^(?:import |export \{).*;\n/gm,'').replace(/^export /gm,'');
@@ -42,7 +43,7 @@ async function setup({locked=false,active=true}={}){
  get('projectsDialog').append(get('projectList'));
  let reloads=0;
  const context=vm.createContext({
-  ...i18n,LocalProjects:class{constructor(){return projects;}},Progress,ProjectStore,validateProject,availableRules,MAX_FILE_BYTES,
+  ...i18n,diagnosticError,recordDiagnostic(){},progressInventory(){return {};},LocalProjects:class{constructor(){return projects;}},Progress,ProjectStore,validateProject,availableRules,MAX_FILE_BYTES,
   localStorage:storage,location:{reload(){reloads++;}},
   navigator:{locks:{request:async(_name,_options,callback)=>callback(locked?null:{})}},
   document:{getElementById:get,createElement:element},

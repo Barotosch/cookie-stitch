@@ -1,14 +1,17 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.3.5';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.3.5';
-import {Progress,supplementProgress} from './progress.mjs?v=0.3.5';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.3.5';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.3.5';
-import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.3.5';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.4';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.4';
+import {Progress,supplementProgress} from './progress.mjs?v=0.4.4';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.4';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.4';
+import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.4';
+import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.4';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.4';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
 let currentPackage, projectInstance, projectStore, pattern, progress, symbols, overview, key, selected=0, mode='pan', isolate=true;
 let view={size:22,x:38,y:45}, cw=0,ch=0, frame=0, saveTimer, toastTimer, restoredBackup, stale=false, recoveryNeeded=false, workspaceDeleting=false;
+let progressSavePending=false;
 const canvas=$('chart'),ctx=canvas.getContext('2d'),mini=$('minimap'),mctx=mini.getContext('2d');
 let achievementTimer,celebrations,celebrationReveal=0;
 function updateCollection(){const revealed=progress.achievements.discovered;$('focusCollection').hidden=!revealed;const brand=document.querySelector('.brand');brand.classList.toggle('collection-ready',revealed);if(revealed){brand.setAttribute('role','button');brand.setAttribute('tabindex','0');brand.setAttribute('aria-label',t('collectionOpen'));}else{brand.removeAttribute('role');brand.removeAttribute('tabindex');brand.setAttribute('aria-label','Cookie Stitch');}}
@@ -46,18 +49,39 @@ function updateUI(){
  counts=progress.counts();const p=pattern.palette[selected];const remain=p.count-counts.done[selected];
  $('activeDmc').textContent=`DMC ${p.dmc}`;updateSymbol($('activeSymbol'),selected,36);
  $('activeRemaining').textContent=fmt(remain);$('activeParked').textContent=fmt(counts.parked[selected]);$('activeDone').textContent=fmt(counts.done[selected]);
- $('totalPercent').textContent=percent(counts.totalDone/progress.states.length,2);
- $('totalCount').textContent=t('progressDone',{done:fmt(counts.totalDone),total:fmt(progress.states.length)});
- $('progressFill').style.width=`${counts.totalDone/progress.states.length*100}%`;
+ $('totalPercent').textContent=percent(counts.totalDone/progress.totalStitches,2);
+ $('totalCount').textContent=t('progressDone',{done:fmt(counts.totalDone),total:fmt(progress.totalStitches)});
+ $('progressFill').style.width=`${counts.totalDone/progress.totalStitches*100}%`;
  const pendingReview=progress.states.reduce((n,s)=>n+(s===4),0);$('reviewNext').hidden=!pendingReview;$('reviewNext').textContent=t('reviewCount',{count:fmt(pendingReview)});
  $('undo').disabled=!progress.undoStack.length||stale;$('redo').disabled=!progress.redoStack.length||stale;
  paletteButtons.forEach((b,i)=>{const p=pattern.palette[i],left=p.count-counts.done[i];b.classList.toggle('selected',i===selected);b.setAttribute('aria-pressed',String(i===selected));b.querySelector('.remaining').textContent=left?fmt(left):'✓';b.setAttribute('aria-label',t('paletteColor',{dmc:p.dmc,left:fmt(left),parked:fmt(counts.parked[i])}));});
 }
 function snapshotView(){return {size:view.size,x:view.x,y:view.y,color:selected,isolate};}
 function queueSave(){clearTimeout(saveTimer);if(stale)return;$('saveStatus').textContent=t('saving');saveTimer=setTimeout(save,300);}
-function save(){
- if(stale||!progress||progress.pending)return;
- try{const data={...progress.backup(snapshotView()),localProject:true};projectStore.save(data);$('saveStatus').textContent=t('saved');$('saveStatus').classList.remove('error');$('storageWarning').hidden=true;}
+function changedProgress(action){
+ if(!progressSavePending)recordDiagnostic('progress-awaiting-save',{action});
+ progressSavePending=true;
+ queueSave();
+}
+function persistProgress(data,reason,options){
+ try{
+  try{projectStore.save(data,options);}
+  catch(error){
+   if(error?.name!=='QuotaExceededError'||!releaseDiagnosticStorage())throw error;
+   recordDiagnostic('save-retry-after-quota',{reason});
+   projectStore.save(data,options);
+  }
+ }
+ catch(error){recordDiagnostic('save-failed',{reason,error:diagnosticError(error),pending:progressSavePending});throw error;}
+ if(progressSavePending||reason!=='timer')recordDiagnostic('save-verified',{reason,done:data.done.length,parked:data.parked.length});
+ progressSavePending=false;
+}
+function save(reason='timer'){
+ if(stale||!progress||progress.pending){
+  if(reason!=='timer'||progressSavePending)recordDiagnostic('save-skipped',{reason,stale,pending:progressSavePending,gesture:Boolean(progress?.pending)});
+  return;
+ }
+ try{const data={...progress.backup(snapshotView()),localProject:true};persistProgress(data,reason);$('saveStatus').textContent=t('saved');$('saveStatus').classList.remove('error');$('storageWarning').hidden=true;}
  catch(error){if(error instanceof StorageConflict){stale=true;progress.cancel();pointers.clear();gesture=null;updateUI();requestDraw();}$('storageWarning').hidden=false;$('saveStatus').textContent=t('saveFailed');$('saveStatus').classList.add('error');}
 }
 function saveBeforeProjectChange(){
@@ -65,7 +89,7 @@ function saveBeforeProjectChange(){
  if(stale&&!recoveryNeeded){if(!projectStore.lockHeld)return;throw new AppError('changedElsewhere');}
  if(recoveryNeeded)return;
  clearTimeout(saveTimer);
- save();
+ save('project-change');
  if(!$('storageWarning').hidden)throw new AppError('saveBeforeSwitch');
 }
 async function deleteCurrentProject(remove){
@@ -118,6 +142,7 @@ function draw(){
  ctx.fillStyle='#fffaf1';ctx.fillRect(view.x,view.y,pattern.width*s,pattern.height*s);
  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
   const idx=y*pattern.width+x,c=pattern.cells[idx],state=progress.states[idx],px=view.x+x*s,py=view.y+y*s;
+  if(c===null)continue;
   const dim=isolate&&c!==selected,alpha=state===2?(s>=9?.23:.3):dim?.18:1;
   if(s>=9){ctx.globalAlpha=alpha+(1-alpha)*celebrationReveal;ctx.drawImage(symbols,(c%15)*48,Math.floor(c/15)*48,48,48,px,py,s+.2,s+.2);ctx.globalAlpha=1;}
   else{ctx.fillStyle=pattern.palette[c].hex;ctx.globalAlpha=alpha+(1-alpha)*celebrationReveal;ctx.fillRect(px,py,s+.2,s+.2);ctx.globalAlpha=1;}
@@ -129,6 +154,24 @@ function draw(){
  if(isolate&&s>=4&&needsHighlightOutline(pattern.palette[selected].hex)){
   ctx.strokeStyle='#f00024';ctx.lineWidth=Math.max(.8,Math.min(1.8,s*.065));const inset=Math.max(1,s*.08);
   ctx.beginPath();for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=y*pattern.width+x;if(pattern.cells[i]!==selected||![0,3].includes(progress.states[i]))continue;ctx.rect(view.x+x*s+inset,view.y+y*s+inset,s-2*inset,s-2*inset);}ctx.stroke();
+ }
+ if(pattern.backstitches){
+  ctx.save();
+  ctx.lineCap='round';
+  for(const {x1:ax,y1:ay,x2:bx,y2:by,color} of pattern.backstitches){
+   if(Math.max(ax,bx)<x0||Math.min(ax,bx)>x1||Math.max(ay,by)<y0||Math.min(ay,by)>y1)continue;
+   ctx.globalAlpha=isolate&&color!==selected?.25:1;
+   ctx.beginPath();
+   ctx.moveTo(view.x+ax*s,view.y+ay*s);
+   ctx.lineTo(view.x+bx*s,view.y+by*s);
+   ctx.strokeStyle='#fffaf1';
+   ctx.lineWidth=Math.max(2,s*.39);
+   ctx.stroke();
+   ctx.strokeStyle=pattern.palette[color].hex;
+   ctx.lineWidth=Math.max(1,s*.23);
+   ctx.stroke();
+  }
+  ctx.restore();
  }
  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=y*pattern.width+x;if(progress.states[i]!==3)continue;const px=view.x+(x+.5)*s,py=view.y+(y+.5)*s,r=Math.max(3,Math.min(s*.35,11));ctx.fillStyle=pattern.palette[pattern.cells[i]].hex;ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.strokeStyle='#38261e';ctx.lineWidth=1.5;ctx.stroke();if(s>=18){ctx.fillStyle='#fff';ctx.strokeStyle='#38261e';ctx.lineWidth=2;ctx.font=`bold ${Math.min(16,s*.6)}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.strokeText('⚑',px,py);ctx.fillText('⚑',px,py);}}
  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){if(progress.states[y*pattern.width+x]!==4)continue;const px=view.x+x*s,py=view.y+y*s;ctx.strokeStyle='#fff';ctx.lineWidth=5;ctx.strokeRect(px+2,py+2,Math.max(1,s-4),Math.max(1,s-4));ctx.strokeStyle='#d47600';ctx.lineWidth=2;ctx.strokeRect(px+2,py+2,Math.max(1,s-4),Math.max(1,s-4));if(s>=18){ctx.fillStyle='#d47600';ctx.font='bold 14px sans-serif';ctx.textAlign='center';ctx.fillText('?',px+s/2,py+s*.7);}}
@@ -175,8 +218,8 @@ canvas.addEventListener('pointermove',e=>{
 });
 function pointerEnd(e,cancelled=false){
  if(!pointers.has(e.pointerId))return;const p=pointers.get(e.pointerId);pointers.delete(e.pointerId);
- if(gesture?.kind==='paint'){if(cancelled)progress.cancel();else if(progress.commit()){collect(false,null,progress.undoStack.at(-1)?.at(-1)?.[0]);updateUI();queueSave();}else if(!touched)toast(t('noOpenStitches'));}
- if(gesture?.kind==='park'&&!cancelled&&!gesture.moved){const c=cellAt(p);if(c&&c.index===gesture.cell?.index){progress.begin();const parked=progress.states[c.index]===3;const changed=progress.set(c.index,parked?0:3,selected);progress.commit();if(changed){collect(!parked,null,c.index);updateUI();queueSave();toast(parked?t('threadPickedUp'):t('threadParked'));}else toast(t('chooseOpenSquare'));}}
+ if(gesture?.kind==='paint'){if(cancelled)progress.cancel();else if(progress.commit()){changedProgress('paint');collect(false,null,progress.undoStack.at(-1)?.at(-1)?.[0]);updateUI();}else if(!touched)toast(t('noOpenStitches'));}
+ if(gesture?.kind==='park'&&!cancelled&&!gesture.moved){const c=cellAt(p);if(c&&c.index===gesture.cell?.index){progress.begin();const parked=progress.states[c.index]===3;const changed=progress.set(c.index,parked?0:3,selected);progress.commit();if(changed){changedProgress('park');collect(!parked,null,c.index);updateUI();toast(parked?t('threadPickedUp'):t('threadParked'));}else toast(t('chooseOpenSquare'));}}
  if(gesture?.kind==='pan'&&!gesture.moved&&!cancelled){const cell=cellAt(p);if(cell)chooseColor(pattern.cells[cell.index]);}
  if(pointers.size){gesture={kind:'blocked'};}else{gesture=null;lastCell=null;canvas.style.cursor='';queueSave();}
  requestDraw();
@@ -188,11 +231,40 @@ canvas.addEventListener('wheel',e=>{e.preventDefault();if(!pattern||pointers.siz
 function fit(){if(!pattern)return;setMode('pan');view.size=Math.max(.5,Math.min((cw-80)/pattern.width,(ch-80)/pattern.height));view.x=(cw-pattern.width*view.size)/2+12;view.y=(ch-pattern.height*view.size)/2+12;requestDraw();queueSave();}
 function navigateMini(e){celebrations?.dismiss();const r=mini.getBoundingClientRect(),x=Math.max(0,Math.min(pattern.width,(e.clientX-r.left)/r.width*pattern.width)),y=Math.max(0,Math.min(pattern.height,(e.clientY-r.top)/r.height*pattern.height));view.x=cw/2-x*view.size;view.y=ch/2-y*view.size;clampView();requestDraw();queueSave();}
 mini.addEventListener('pointerdown',e=>{if(!pattern)return;e.preventDefault();mini.setPointerCapture(e.pointerId);navigateMini(e);});mini.addEventListener('pointermove',e=>{if(mini.hasPointerCapture(e.pointerId))navigateMini(e);});
-function changeHistory(kind){if(stale||!progress||pointers.size)return;celebrations?.dismiss();if(progress[kind]()){updateUI();requestDraw();queueSave();}}
+function changeHistory(kind){if(stale||!progress||pointers.size)return;celebrations?.dismiss();if(progress[kind]()){changedProgress(kind);updateUI();requestDraw();}}
 function nextColor(){const start=selected;for(let j=1;j<=pattern.palette.length;j++){const i=(start+j)%pattern.palette.length;if(pattern.palette[i].count-counts.done[i]>0){chooseColor(i);paletteButtons[i].scrollIntoView({block:'nearest'});toast(t('continueDmc',{dmc:pattern.palette[i].dmc}));return;}}toast(t('allDone'));}
-function downloadBackup(){if(!progress)return;try{if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}const content=exportProject(currentPackage,progress.backup(snapshotView())),url=URL.createObjectURL(new Blob([content],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`cookie-stitch-project-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);toast(t('backupCreated'));}catch(error){toast(errorText(error));}}
+function downloadProjectBackup(backup,prefix='cookie-stitch-project'){
+ const content=exportProject(currentPackage,backup);
+ const url=URL.createObjectURL(new Blob([content],{type:'application/json'}));
+ const link=document.createElement('a');
+ link.href=url;
+ link.download=`${prefix}-${fileTimestamp()}.json`;
+ try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),2000);}
+ recordDiagnostic('backup-download-requested',{filename:link.download,done:backup.done.length,parked:backup.parked?.length||0});
+}
+function downloadBackup(){
+ if(!progress)return;
+ try{
+  if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}
+  downloadProjectBackup(progress.backup(snapshotView()));
+  toast(t('backupCreated'));
+ }catch(error){recordDiagnostic('backup-download-failed',{error:diagnosticError(error)});toast(errorText(error));}
+}
+function exportDiagnostics(){
+ try{downloadDiagnostics(document.querySelector('.welcome-version').textContent);}
+ catch(error){toast(errorText(error));}
+}
 function loadImage(src){return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new AppError('imagesLoadFailed'));img.src=src;});}
 function showProjectMenu(open){
+ if(open){
+  const prepared=currentPackage?.progress;
+  const states=progress.states;
+  const canAdd=prepared?.done.some(i=>states[i]===0||states[i]===4)
+   ||prepared?.review?.some(i=>states[i]===0);
+  $('supplementProgress').hidden=stale||!canAdd;
+ }else{
+  $('projectRecovery').open=false;
+ }
  $('projectMenu').hidden=!open;
  $('menuButton').setAttribute('aria-expanded',String(open));
 }
@@ -211,6 +283,18 @@ function bindLanguage(id,onChange){
    else toast(errorText(error));
   }
  };
+}
+function applyBackup(backup){
+ if(stale&&!recoveryNeeded)throw new AppError('reloadFirst');
+ if(pointers.size)throw new AppError('changeRunning');
+ const merged=new Progress(pattern);
+ merged.restore(progress.backup(snapshotView()));
+ merged.restore(backup);
+ const next=merged.backup(backup.view);
+ persistProgress({...next,localProject:true},'restore',{replaceCorrupt:recoveryNeeded});
+ applyView(progress.restore(next));
+ stale=false;recoveryNeeded=false;updateUI();updateCollection();clampView();requestDraw();queueSave();
+ toast(t('restored'));
 }
 function bind(){
  celebrations=new MilestoneCelebration($('chartWrap'),{onReveal:value=>{if(celebrationReveal===value)return;celebrationReveal=value;requestDraw();}});
@@ -246,7 +330,7 @@ function bind(){
   supplementDialog.close();
   if(stale){toast(t('reloadFirst'));return;}
   try{
-   projectStore.save(next);
+   persistProgress(next,'supplement');
    progress.restore(next);
    updateUI();
    updateCollection();
@@ -266,35 +350,60 @@ function bind(){
  $('nextColor').onclick=nextColor;$('undo').onclick=()=>changeHistory('undo');$('redo').onclick=()=>changeHistory('redo');
  $('zoomIn').onclick=()=>zoom(1.3);$('zoomOut').onclick=()=>zoom(1/1.3);$('fit').onclick=fit;
  $('backupButton').onclick=downloadBackup;$('emergencyBackup').onclick=downloadBackup;
- $('recoveryBackup').onclick=()=>{try{const data=projectStore.recovery();if(!data){toast(t('noRecovery'));return;}const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='cookie-stitch-previous-progress.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);showProjectMenu(false);toast(t('recoveryExported'));}catch{toast(t('recoveryUnreadable'));}};
+ $('recoveryBackup').onclick=()=>{try{const data=projectStore.recovery();if(!data){toast(t('noRecovery'));return;}downloadProjectBackup(data,'cookie-stitch-previous-project');showProjectMenu(false);toast(t('recoveryExported'));}catch{toast(t('recoveryUnreadable'));}};
  $('helpButton').onclick=()=>info(t('helpTitle'),t('helpBody'));
  $('importInfo').onclick=()=>{info(t('localProjectTitle'),t('localProjectHelp'));};
  $('infoDialog').querySelector('.dialog-close').onclick=()=>$('infoDialog').close();$('infoDialog').querySelector('.dialog-ok').onclick=()=>$('infoDialog').close();
  $('menuButton').onclick=()=>showProjectMenu($('projectMenu').hidden);
+ $('workspaceDiagnostics').onclick=()=>{showProjectMenu(false);exportDiagnostics();};
  bindLanguage('projectLanguage',saveBeforeProjectChange);
  document.addEventListener('click',e=>{if(!$('projectMenu').contains(e.target)&&!$('menuButton').contains(e.target))showProjectMenu(false);});
- $('openLocalProject').onclick=()=>{openProjectList({activeId:pattern.id,beforeLeave:saveBeforeProjectChange,deleteCurrent:{id:pattern.id,run:deleteCurrentProject}});showProjectMenu(false);};
+ $('openLocalProject').onclick=()=>{openProjectList({activeId:pattern.id,beforeLeave:saveBeforeProjectChange,deleteCurrent:{id:pattern.id,run:deleteCurrentProject},restoreCurrent:{id:pattern.id,instance:projectInstance,apply:applyBackup}});showProjectMenu(false);};
  $('restoreButton').onclick=()=>{showProjectMenu(false);$('restoreInput').click();};
- $('restoreInput').onchange=async()=>{const f=$('restoreInput').files[0];$('restoreInput').value='';if(!f)return;try{if(f.size>MAX_FILE_BYTES)throw new AppError('restoreTooBig');const incoming=parseJson(await f.text());if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))throw new AppError('invalidBackup');const d=incoming.app==='cookie-stitch-project'?incoming.progress:incoming;const validator=new Progress(pattern);const safeView=validator.restore(d);restoredBackup={...d,view:safeView};$('restoreSummary').textContent=t('restoreSummary',{done:fmt(d.done.length),parked:fmt(d.parked?.length||0)});$('restoreDialog').showModal();}catch(e){info(t('restoreFailed'),'<p></p>');$('dialogContent').querySelector('p').textContent=errorText(e);}};
+ $('restoreInput').onchange=async()=>{
+  const file=$('restoreInput').files[0];$('restoreInput').value='';
+  if(!file)return;
+  try{
+   if(file.size>MAX_FILE_BYTES)throw new AppError('restoreTooBig');
+   const incoming=parseJson(await file.text());
+   if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))throw new AppError('invalidBackup');
+   const pkg=incoming.app==='cookie-stitch-project'?validateProject(incoming):null;
+   if(pkg&&!sameBackupTemplate(currentPackage,pkg))throw new AppError('projectMismatch');
+   const backup=pkg?pkg.progress:incoming;
+   const safeView=new Progress(pattern).restore(backup);
+   restoredBackup={...backup,view:safeView};
+   $('restoreSummary').textContent=t('restoreSummary',{done:fmt(backup.done.length),parked:fmt(backup.parked?.length||0)});
+   $('restoreDialog').showModal();
+  }catch(error){
+   info(t('restoreFailed'),'<p></p>');
+   $('dialogContent').querySelector('p').textContent=errorText(error);
+  }
+ };
  $('cancelRestore').onclick=()=>$('restoreDialog').close();
  $('restoreDialog').addEventListener('close',()=>{if(!$('restoreDialog').open)restoredBackup=null;});
- $('confirmRestore').onclick=()=>{if(!restoredBackup)return;if(stale&&!recoveryNeeded){toast(t('reloadFirst'));return;}if(pointers.size)return;try{const merged=new Progress(pattern);merged.restore(progress.backup(snapshotView()));merged.restore(restoredBackup);const next=merged.backup(restoredBackup.view);projectStore.save({...next,localProject:true},{replaceCorrupt:recoveryNeeded});applyView(progress.restore(next));stale=false;recoveryNeeded=false;updateUI();updateCollection();clampView();requestDraw();queueSave();$('restoreDialog').close();toast(t('restored'));restoredBackup=null;}catch(e){toast(errorText(e));}};
+ $('confirmRestore').onclick=()=>{if(!restoredBackup||pointers.size)return;try{applyBackup(restoredBackup);$('restoreDialog').close();restoredBackup=null;}catch(error){toast(errorText(error));}};
  $('paletteToggle').onclick=()=>{const open=$('sidebar').classList.toggle('open');$('paletteToggle').setAttribute('aria-expanded',String(open));};
  document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||document.querySelector('dialog[open]'))return;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();changeHistory(e.shiftKey?'redo':'undo');}if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();setFocused(!focused);}if(e.key==='Escape'){if(!$('projectMenu').hidden)$('menuButton').focus();if(focused)setFocused(false);$('sidebar').classList.remove('open');$('paletteToggle').setAttribute('aria-expanded','false');showProjectMenu(false);}});
- window.addEventListener('pagehide',()=>{celebrations?.dismiss();if(progress.pending)progress.cancel();clearTimeout(saveTimer);save();if(!workspaceDeleting)projectStore.releaseWriteLock();});
+ window.addEventListener('pagehide',event=>{recordDiagnostic('page-hidden',{persisted:event.persisted,gesture:Boolean(progress.pending)});celebrations?.dismiss();if(progress.pending)progress.cancel();clearTimeout(saveTimer);save('pagehide');if(!workspaceDeleting)projectStore.releaseWriteLock();});
  window.addEventListener('pageshow',async event=>{
   if(!event.persisted||workspaceDeleting)return;
   const neededRecovery=recoveryNeeded;
   stale=true;
   recoveryNeeded=false;
+  let check='lock-unavailable';
   try{
    const acquired=await projectStore.acquireWriteLock();
    const sameProject=acquired&&await isProjectInstalled(pattern.id,projectInstance);
-   if(sameProject&&localStorage.getItem(key)===projectStore.expectedRaw){
-    stale=neededRecovery;
-    recoveryNeeded=neededRecovery;
+   if(acquired){
+    const raw=localStorage.getItem(key);
+    check=!sameProject?'template-changed':raw===projectStore.expectedRaw?'unchanged':raw===null?'progress-missing':'progress-changed';
+    if(check==='unchanged'){
+     stale=neededRecovery;
+     recoveryNeeded=neededRecovery;
+    }
    }
-  }catch{}
+  }catch(error){check=diagnosticError(error);}
+  recordDiagnostic('page-restored',{check,stale});
   if(stale){
    if(!recoveryNeeded)projectStore.releaseWriteLock();
    $('saveStatus').textContent=t('pleaseReload');
@@ -302,8 +411,11 @@ function bind(){
   }
   updateUI();
  });
- document.addEventListener('visibilitychange',()=>{if(document.hidden){celebrations?.dismiss();if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save();}});
- window.addEventListener('storage',e=>{if(e.key===key||e.key===null){celebrations?.dismiss();clearTimeout(saveTimer);stale=true;recoveryNeeded=false;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
+ document.addEventListener('visibilitychange',()=>{
+  recordDiagnostic(document.hidden?'background':'foreground',{gesture:Boolean(progress.pending)});
+  if(document.hidden){celebrations?.dismiss();if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save('background');}
+ });
+ window.addEventListener('storage',e=>{if(e.key===key||e.key===null){recordDiagnostic('external-storage-change',{allKeys:e.key===null,missing:e.newValue===null,pending:progressSavePending});celebrations?.dismiss();clearTimeout(saveTimer);stale=true;recoveryNeeded=false;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
 }
 async function cookieWelcome(){
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -339,6 +451,8 @@ async function cookieWelcome(){
 }
 
 async function start(){
+ recordDiagnostic('start',{version:document.querySelector('.welcome-version').textContent,inventory:progressInventory(),standalone:globalThis.matchMedia?.('(display-mode: standalone)').matches??false});
+ $('welcomeDiagnostics').onclick=exportDiagnostics;
  $('chooseProject').disabled=false;
  $('continueProject').disabled=true;
  $('continueProject').hidden=true;
@@ -362,7 +476,7 @@ async function start(){
  const welcomeStore=new ProjectStore(localStorage,pattern), welcomeProgress=new Progress(pattern);
  try{
   const raw=welcomeStore.read();welcomeProgress.restore(raw===null?currentPackage.progress:JSON.parse(raw));
-  const done=welcomeProgress.backup().done.length,total=pattern.cells.length;
+  const done=welcomeProgress.backup().done.length,total=welcomeProgress.totalStitches;
   $('welcomeProgressFill').style.width=`${done/total*100}%`;
   $('welcomeProgressText').textContent=`${t('progressCount',{done:fmt(done),total:fmt(total)})} · ${percent(done/total,1)}`;
  }catch{
@@ -396,29 +510,31 @@ async function start(){
  document.querySelector('.project-heading h1').textContent=pattern.title;
  document.querySelector('.palette-heading h2 span:last-child').textContent=pattern.palette.length;
  projectStore=new ProjectStore(localStorage,pattern,{requireLock:true});progress=new Progress(pattern);key=projectStore.key;selected=0;
- let restoreError=null,comparisonReset=false,lockError=null;
- try{if(!await projectStore.acquireWriteLock())throw new AppError('lockedElsewhere');}catch(error){lockError=error;stale=true;}
+ let restoreError=null,fitOnOpen=false,lockError=null;
+ try{if(!await projectStore.acquireWriteLock())throw new AppError('lockedElsewhere');}catch(error){lockError=error;stale=true;recordDiagnostic('write-lock-failed',{error:diagnosticError(error)});}
  if(!await isProjectInstalled(pattern.id,projectInstance))throw new AppError('projectDeleteChanged');
  try{
   const raw=projectStore.read();
-  comparisonReset=raw===null;
   const savedView=progress.restore(raw===null?currentPackage.progress:JSON.parse(raw));
+  fitOnOpen=raw===null&&savedView.size===undefined;
+  recordDiagnostic('progress-loaded',{source:raw===null?'project-file':'local-storage',done:progress.counts().totalDone});
   if(savedView.color===undefined){
    const {done}=progress.counts();
    selected=Math.max(0,pattern.palette.findIndex((colour,i)=>colour.count>done[i]));
   }
   applyView(savedView);
-  if(raw===null&&projectStore.lockHeld)projectStore.save(progress.backup(snapshotView()));
+  if(raw===null&&projectStore.lockHeld)persistProgress(progress.backup(snapshotView()),'initial');
   progress.undoStack=[];progress.redoStack=[];
- }catch(e){restoreError=e;stale=true;recoveryNeeded=true;}
+ }catch(e){restoreError=e;stale=true;recoveryNeeded=true;recordDiagnostic('progress-open-failed',{error:diagnosticError(e)});}
  $('appShell').hidden=false;$('importPanel').hidden=true;
  buildPalette();bind();setMode('pan');updateUI();updateCollection();new ResizeObserver(resize).observe($('chartWrap'));resize();
- if(comparisonReset)fit();
+ if(fitOnOpen)fit();
  $('loading').hidden=true;
  if(restoreError){$('saveStatus').textContent=t('checkProgress');$('saveStatus').classList.add('error');info(t('unreadableProgress'),t('unreadableHelp'));}else if(lockError){$('saveStatus').textContent=t('readOnly');$('saveStatus').classList.add('error');info(t('alreadyOpen'),'<p></p>');$('dialogContent').querySelector('p').textContent=errorText(lockError);}else{$('saveStatus').textContent=t('saved');queueSave();}
  paletteButtons[selected].scrollIntoView({block:'nearest'});
 
  }catch(error){
+  recordDiagnostic('start-failed',{error:diagnosticError(error)});
   projectStore?.releaseWriteLock();
   stale=false;recoveryNeeded=false;
   $('localError').textContent=errorText(error,'failedStart');

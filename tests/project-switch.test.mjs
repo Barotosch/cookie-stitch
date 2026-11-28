@@ -29,6 +29,42 @@ test('damaged active template does not prevent listing or activating another pro
  assert.equal((await projects.list()).length,2);await assert.rejects(projects.activate(b.pattern.id));await projects.activate(fixture.pattern.id);assert.equal((await projects.load()).id,fixture.pattern.id);
 });
 
+test('reopening recovers the only installed project when the active setting is missing or stale',async()=>{
+ const idb=new IDBFactory(),projects=new LocalProjects(idb);
+ const lookups=[];
+ await projects.load(status=>lookups.push(status));
+ await projects.load(status=>lookups.push(status));
+ assert.deepEqual(lookups,[
+  {selection:'missing',result:'empty',databaseCreated:true},
+  {selection:'missing',result:'empty',databaseCreated:false},
+ ]);
+ await projects.put(fixture);
+ const {id,instance,pkg}=await projects.load();
+ const db=await projects.open();
+ async function setActive(value){
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction('settings','readwrite'),settings=tx.objectStore('settings');
+   if(value===undefined)settings.delete('active');
+   else settings.put(value,'active');
+   tx.oncomplete=resolve;tx.onabort=reject;
+  });
+ }
+ try{
+  for(const value of [undefined,'missing-project',{}]){
+   await setActive(value);
+   const reopened=await new LocalProjects(idb).load();
+   assert.equal(reopened.id,id);
+   assert.equal(reopened.instance,instance);
+   assert.deepEqual(reopened.pkg.progress,pkg.progress);
+  }
+  const b=second();
+  await projects.put(b);
+  await setActive(undefined);
+  assert.equal(await projects.load(),null);
+  assert.equal((await projects.list()).length,2);
+ }finally{db.close();}
+});
+
 function storageFixture(){
  const values=new Map();
  return {

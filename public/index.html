@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#fbf6ed"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cookie Stitch">
 <meta name="description" content="Find colours, park threads and keep going one stitch at a time." data-i18n-content="metaDescription">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="cookie-icon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="cookie-icon-180.png" sizes="180x180">
-<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.3.5">
+<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.4.4">
 </head>
 <body>
 <section id="importPanel" class="local-import" aria-labelledby="welcomeTitle">
@@ -13,13 +13,13 @@
   <img class="welcome-logo" src="cookie-icon-192.png" width="112" height="112" alt="">
   <h1 id="welcomeTitle">Cookie Stitch</h1>
   <p class="welcome-tagline">ONE LITTLE STITCH AT A TIME</p>
-  <span class="welcome-version">Version 0.3.5</span>
+  <span class="welcome-version">Version 0.4.4</span>
   <div id="welcomeProject" class="welcome-project" hidden>
    <div class="eyebrow" data-i18n="welcomeProjectLabel">YOUR PROJECT</div><h2 id="welcomeProjectTitle"></h2>
    <div class="welcome-progress-track"><div id="welcomeProgressFill"></div></div>
    <p id="welcomeProgressText"></p>
   </div>
-  <p id="welcomeIntro" class="welcome-intro"><span data-i18n="welcomeIntroFirst">A new piece starts with a single stitch.</span><br><span data-i18n="welcomeIntroSecond">Open your prepared project.</span></p>
+  <p id="welcomeIntro" class="welcome-intro"><span data-i18n="welcomeIntroFirst">A new piece starts with a single stitch.</span><br><span data-i18n="welcomeIntroSecond">Import a PDF or open a project backup.</span></p>
   <button id="continueProject" class="primary-button welcome-continue" hidden><span data-i18n="welcomeContinue">Continue stitching</span> <span aria-hidden="true">→</span></button>
   <button id="chooseProject" class="primary-button welcome-open" disabled data-i18n="projects">My projects</button>
   <p id="welcomeStorage" class="welcome-storage" data-i18n="welcomeStorage">Your pattern and progress are saved on this device.</p>
@@ -27,9 +27,11 @@
    <select id="welcomeLanguage"><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option></select>
   </label>
   <p id="localError" role="alert"></p>
+  <button type="button" id="welcomeDiagnostics" class="text-button" data-i18n="exportDiagnostics">Export diagnostics</button>
  </div>
 </section>
-<input id="localFile" type="file" accept="application/json,.json" hidden>
+<input id="localFile" type="file" accept=".json,application/json" hidden>
+<input id="pdfFile" type="file" accept="application/pdf" hidden>
 <div id="offlineStatus" role="status" data-i18n="offlineChecking">Checking offline availability …</div>
 
 <div class="app-shell" id="appShell" hidden>
@@ -84,7 +86,10 @@
  <p id="projectListStatus" role="status"></p>
  <ul id="projectList" class="project-list"></ul>
  <p id="projectListError" role="alert"></p>
- <footer class="projects-footer"><button class="primary-button" id="addProjectFile" data-i18n="addProject">Add project file</button></footer>
+ <footer class="projects-footer">
+  <button class="subtle-button" id="addProjectFile" data-i18n="openBackup">Open backup</button>
+  <button class="primary-button" id="importPdf" data-i18n="importPdf">Import PDF</button>
+ </footer>
 </dialog>
 <dialog id="deleteProjectDialog" aria-labelledby="deleteProjectTitle" aria-describedby="deleteProjectMessage deleteProjectWarning">
  <h2 id="deleteProjectTitle" data-i18n="deleteProjectTitle">Are you sure?</h2>
@@ -96,6 +101,15 @@
   <button class="primary-button danger-button" id="confirmDeleteProject" data-i18n="deleteProject">Delete project</button>
  </div>
 </dialog>
+<dialog id="backupImportDialog" aria-labelledby="backupImportTitle" aria-describedby="backupImportSummary">
+ <h2 id="backupImportTitle" data-i18n="replaceBackup">Replace progress?</h2>
+ <p id="backupImportSummary"></p>
+ <p data-i18n="replaceBackupWarning">This replaces the saved stitch progress for this project.</p>
+ <form method="dialog" class="dialog-actions">
+  <button class="subtle-button" value="cancel" data-i18n="cancel" autofocus>Cancel</button>
+  <button class="primary-button" value="restore" data-i18n="restore">Restore</button>
+ </form>
+</dialog>
 <dialog id="restoreDialog"><h2 data-i18n="restoreTitle">Restore backup?</h2><p id="restoreSummary"></p><p data-i18n="restoreWarning">This replaces your current progress. You can undo the restore afterwards.</p><div class="dialog-actions"><button class="subtle-button" id="cancelRestore" data-i18n="cancel">Cancel</button><button class="primary-button" id="confirmRestore" data-i18n="restore">Restore</button></div></dialog>
 <dialog id="supplementDialog" aria-labelledby="supplementTitle" aria-describedby="supplementSummary">
  <h2 id="supplementTitle" data-i18n="supplementTitle">Add prepared progress?</h2>
@@ -105,12 +119,22 @@
   <button class="primary-button" id="confirmSupplement" data-i18n="supplementApply">Add progress</button>
  </div>
 </dialog>
-<div id="projectMenu" class="project-menu" hidden><button id="openLocalProject" data-i18n="switchProject">Switch project …</button><button id="supplementProgress" data-i18n="supplement">Add prepared progress …</button><button id="recoveryBackup" data-i18n="exportRecovery">Export previous local progress …</button><button id="restoreButton" data-i18n="restoreProgress">Restore progress …</button><label class="project-language"><span data-i18n="language">Language / Sprache</span>
- <select id="projectLanguage"><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option></select>
-</label></div>
-<input type="file" id="restoreInput" accept="application/json,.json" hidden>
+<div id="projectMenu" class="project-menu" hidden>
+ <button id="openLocalProject" data-i18n="switchProject">Switch project …</button>
+ <button id="supplementProgress" data-i18n="supplement" hidden>Add prepared progress …</button>
+ <details id="projectRecovery" class="project-recovery">
+  <summary data-i18n="projectRecovery">Recovery</summary>
+  <button id="restoreButton" data-i18n="restoreProgress">Restore progress …</button>
+  <button id="recoveryBackup" data-i18n="exportRecovery">Export previous local progress …</button>
+ </details>
+ <button id="workspaceDiagnostics" data-i18n="exportDiagnostics">Export diagnostics</button>
+ <label class="project-language"><span data-i18n="language">Language / Sprache</span>
+  <select id="projectLanguage"><option value="en" lang="en">English</option><option value="de" lang="de">Deutsch</option></select>
+ </label>
+</div>
+<input type="file" id="restoreInput" hidden>
 <div id="storageWarning" role="alert" hidden><span data-i18n="saveWarning">Your latest changes could not be saved. Back them up to a file now.</span> <button id="emergencyBackup" data-i18n="saveNow">Back up now</button></div>
 <button id="achievementNotice" class="achievement-notice" role="status" hidden></button>
 <div id="toast" role="status" class="toast" hidden></div>
-<script type="module" src="app.mjs?v=0.3.5"></script>
+<script type="module" src="app.mjs?v=0.4.4"></script>
 </body></html>

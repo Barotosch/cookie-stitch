@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.3.5';
-import {Progress} from './progress.mjs?v=0.3.5';
+import {AppError} from './i18n.mjs?v=0.4.4';
+import {Progress} from './progress.mjs?v=0.4.4';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -21,11 +21,12 @@ export function validateImage(data,name){
 }
 
 export function validateProject(pkg){
- if(!object(pkg)||pkg.app!=='cookie-stitch-project'||pkg.version!==1)throw new AppError('invalidProjectFile');
+ if(!object(pkg)||pkg.app!=='cookie-stitch-project'||![1,2,3].includes(pkg.version))throw new AppError('invalidProjectFile');
  const p=pkg.pattern;
  if(!object(p)||!Number.isInteger(p.width)||!Number.isInteger(p.height)||p.width<1||p.height<1||p.width*p.height>1_000_000||!Array.isArray(p.cells)||p.cells.length!==p.width*p.height||!Array.isArray(p.palette)||p.palette.length<1||p.palette.length>105||!Array.isArray(p.pages)||p.pages.length>1000||!text(p.title,150)||typeof p.id!=='string'||!/^[-a-zA-Z0-9_]{1,120}$/.test(p.id)||typeof p.sourceHash!=='string'||! /^[a-f0-9]{64}$/.test(p.sourceHash))throw new AppError('invalidPattern');
  const counts=Array(p.palette.length).fill(0);
- for(const c of p.cells){if(!Number.isInteger(c)||c<0||c>=counts.length)throw new AppError('invalidColor');counts[c]++;}
+ for(const c of p.cells){if(c===null&&pkg.version>=2)continue;if(!Number.isInteger(c)||c<0||c>=counts.length)throw new AppError('invalidColor');counts[c]++;}
+ if(!counts.some(Boolean))throw new AppError('invalidPattern');
  const palette=p.palette.map((c,i)=>{
   if(!object(c)||typeof c.dmc!=='string'||!dmcCode.test(c.dmc)||c.dmc.trim()!==c.dmc||typeof c.hex!=='string'||!/^#[a-fA-F0-9]{6}$/.test(c.hex)||c.hex.length!==7||c.count!==counts[i])throw new AppError('invalidColorCount');
   const color={dmc:c.dmc,hex:c.hex,count:c.count};
@@ -39,11 +40,22 @@ export function validateProject(pkg){
   return {page:page.page,x:page.x,y:page.y,width:page.width,height:page.height};
  });
  const pattern={id:p.id,sourceHash:p.sourceHash,title:p.title,width:p.width,height:p.height,palette,cells:[...p.cells],pages};
+ if(pkg.version===3){
+  if(!Array.isArray(p.backstitches)||!p.backstitches.length||p.backstitches.length>10_000)throw new AppError('invalidPattern');
+  pattern.backstitches=p.backstitches.map(line=>{
+   if(!object(line))throw new AppError('invalidPattern');
+   const {x1,y1,x2,y2,color}=line;
+   if(![x1,x2].every(x=>Number.isFinite(x)&&x>=0&&x<=p.width)
+    ||![y1,y2].every(y=>Number.isFinite(y)&&y>=0&&y<=p.height)
+    ||(x1===x2&&y1===y2)||!Number.isInteger(color)||color<0||color>=palette.length)throw new AppError('invalidPattern');
+   return {x1,y1,x2,y2,color};
+  });
+ }else if(p.backstitches!==undefined)throw new AppError('invalidPattern');
  if(p.sourceName!==undefined){if(!text(p.sourceName,255))throw new AppError('invalidFilename');pattern.sourceName=p.sourceName;}
  const state=new Progress(pattern),view=state.restore(pkg.progress);
  const progress=state.backup(view);
  if(typeof pkg.progress.savedAt==='string'&&pkg.progress.savedAt.length<=40)progress.savedAt=pkg.progress.savedAt;
- return {app:'cookie-stitch-project',version:1,pattern,symbols:validateImage(pkg.symbols,'symbols'),overview:validateImage(pkg.overview,'overview'),progress};
+ return {app:'cookie-stitch-project',version:pkg.version,pattern,symbols:validateImage(pkg.symbols,'symbols'),overview:validateImage(pkg.overview,'overview'),progress};
 }
 
 export function exportProject(pkg,progress){
@@ -70,32 +82,69 @@ export function sameTemplate(a,b){
  return a.symbols===b.symbols&&a.overview===b.overview&&JSON.stringify(canonical(a.pattern))===JSON.stringify(canonical(b.pattern));
 }
 
+// A fresh import of identical PDF bytes can have a different file name and PNG encoding.
+export function sameBackupTemplate(installed,incoming,{images=true}={}){
+ const {id,sourceHash}=installed.pattern;
+ if(id!=='pdf-'+sourceHash)return images?sameTemplate(installed,incoming):JSON.stringify(canonical(installed.pattern))===JSON.stringify(canonical(incoming.pattern));
+ const chart=({pattern:{id,sourceHash,width,height,cells,palette,pages,backstitches}})=>({id,sourceHash,width,height,cells,palette,pages,backstitches});
+ return JSON.stringify(chart(installed))===JSON.stringify(chart(incoming));
+}
+
 export class LocalProjects {
  constructor(idb=globalThis.indexedDB){this.idb=idb;}
- open(){return new Promise((resolve,reject)=>{
+ open(onCreated){return new Promise((resolve,reject)=>{
   const req=this.idb.open('cookie-stitch-local-projects',1);
-  req.onupgradeneeded=()=>{req.result.createObjectStore('templates',{keyPath:'id'});req.result.createObjectStore('settings');};
-  req.onsuccess=()=>resolve(req.result);
+  let created=false;
+  req.onupgradeneeded=event=>{created=event.oldVersion===0;req.result.createObjectStore('templates',{keyPath:'id'});req.result.createObjectStore('settings');};
+  req.onsuccess=()=>{if(created)onCreated?.();resolve(req.result);};
   req.onerror=()=>reject(new AppError('noProjectStorage'));
   req.onblocked=()=>reject(new AppError('blockedProjectStorage'));
  });}
- async load(){
-  const db=await this.open();
+ async load(report){
+  let databaseCreated=false;
+  const db=await this.open(()=>{databaseCreated=true;});
   try{return await new Promise((resolve,reject)=>{
-   const tx=db.transaction(['templates','settings'],'readonly'),active=tx.objectStore('settings').get('active');let project=null;
-   active.onsuccess=()=>{if(active.result){const get=tx.objectStore('templates').get(active.result);get.onsuccess=()=>project=get.result?.deleting?null:get.result||null;}};
-   tx.oncomplete=()=>resolve(project);
+   const tx=db.transaction(['templates','settings'],'readonly');
+   const templates=tx.objectStore('templates'),active=tx.objectStore('settings').get('active');
+   let project=null,selection='active',result='empty';
+   // Recover an unambiguous choice if the active setting no longer resolves.
+   function findOnlyInstalledProject(){
+    const request=templates.openCursor();
+    request.onsuccess=()=>{
+     const cursor=request.result;
+     if(!cursor)return;
+     if(!cursor.value.deleting){
+      if(project){project=null;result='multiple';return;}
+      project=cursor.value;
+      result='only-installed';
+     }
+     cursor.continue();
+    };
+   }
+   active.onsuccess=()=>{
+    if(typeof active.result!=='string'||!active.result){selection=active.result===undefined?'missing':'invalid';findOnlyInstalledProject();return;}
+    const request=templates.get(active.result);
+    request.onsuccess=()=>{
+     if(request.result&&!request.result.deleting){project=request.result;result='active';}
+     else{selection=request.result?'deleting':'template-missing';findOnlyInstalledProject();}
+    };
+   };
+   tx.oncomplete=()=>resolve({project,selection,result});
    tx.onabort=()=>reject(new AppError('projectLoadFailed'));
-  });}finally{db.close();}
+  }).then(({project,selection,result})=>{report?.({selection,result,databaseCreated});return project;});}finally{db.close();}
  }
- async isInstalled(id,instance){
+ async get(id){
   const db=await this.open();
   try{return await new Promise((resolve,reject)=>{
    const tx=db.transaction('templates','readonly');
    const request=tx.objectStore('templates').get(id);
-   tx.oncomplete=()=>resolve(Boolean(request.result&&!request.result.deleting&&request.result.instance===instance));
+   tx.oncomplete=()=>resolve(request.result);
    tx.onabort=()=>reject(new AppError('projectLoadFailed'));
   });}finally{db.close();}
+ }
+ async isInstalled(id,instance){
+  const record=await this.get(id);
+  return Boolean(record&&!record.deleting&&record.instance===instance);
  }
  async list(mapRecord=record=>record){
   const db=await this.open();
@@ -154,16 +203,19 @@ export class LocalProjects {
    });
   }finally{db.close();}
  }
- async put(pkg){
+ async put(pkg,{newOnly=false,duplicateError='projectMismatch',repairInstance,activate=true}={}){
   pkg=validateProject(pkg);
   const db=await this.open();
   try{await new Promise((resolve,reject)=>{
    const tx=db.transaction(['templates','settings'],'readwrite'),store=tx.objectStore('templates'),old=store.get(pkg.pattern.id);let failure=new AppError('projectPutFailed');
    old.onsuccess=()=>{try{
     if(old.result?.deleting)throw new AppError('projectDeletePending');
-    if(old.result&&!sameTemplate(validateProject(old.result.pkg),pkg))throw new AppError('projectMismatch');
-    const instance=old.result?old.result.instance:crypto.randomUUID();
-    store.put({id:pkg.pattern.id,pkg,instance});tx.objectStore('settings').put(pkg.pattern.id,'active');
+    if(newOnly&&old.result)throw new AppError(duplicateError);
+    if(repairInstance!==undefined&&(!old.result||(old.result.instance??null)!==repairInstance))throw new AppError('projectDeleteChanged');
+    if(old.result&&repairInstance===undefined&&!sameTemplate(validateProject(old.result.pkg),pkg))throw new AppError('projectMismatch');
+    const instance=old.result&&repairInstance===undefined?old.result.instance:crypto.randomUUID();
+    store.put({id:pkg.pattern.id,pkg,instance});
+    if(activate)tx.objectStore('settings').put(pkg.pattern.id,'active');
    }catch(error){failure=error;tx.abort();}};
    tx.oncomplete=resolve;tx.onabort=()=>reject(failure);
   });}finally{db.close();}

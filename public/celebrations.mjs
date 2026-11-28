@@ -1,4 +1,4 @@
-import {t,fmt} from './i18n.mjs?v=0.3.5';
+import {t,fmt} from './i18n.mjs?v=0.4.4';
 // Presentation only: callers supply newly earned rules after a committed own action.
 export const MILESTONES=Object.freeze({
  'percent-25':{piece:.25,kicker:'milestone1Kicker',message:'milestone1Message',pulse:'#d5a044',waves:1,notes:[659.25,987.77]},

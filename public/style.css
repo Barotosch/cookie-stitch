@@ -144,8 +144,18 @@ body.focus-mode .focus-collection:not([hidden]){display:block}
 }
 .project-card small { margin-top: .25rem; color: #735643; }
 .project-card-action { color: #754c2e; font-size: .8rem; white-space: nowrap; }
-.projects-footer { display: flex; justify-content: flex-end; margin-top: 1rem; }
-.projects-footer button { min-height: 44px; }
+.projects-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem;
+  margin: 1rem 0 0 auto;
+  max-width: 22rem;
+}
+.projects-footer button { min-height: 44px; margin: 0; }
+.project-menu button[hidden] { display: none; }
+.project-recovery summary { padding: 13px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+.project-recovery summary:hover, .project-recovery[open] summary { background: var(--accent-light); }
+.project-recovery button { padding-inline-start: 24px; }
 @media (max-width: 360px) {
   .project-card { grid-template-columns: 2.5rem minmax(0, 1fr); }
   .project-card-action { grid-column: 2; }

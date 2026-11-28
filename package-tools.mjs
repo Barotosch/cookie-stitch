@@ -1,15 +1,26 @@
 import {readFile,writeFile,readdir,mkdir,mkdtemp,rename,rm,link} from 'node:fs/promises';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 
-export const PUBLIC_FILES=['_headers','achievements.mjs','app.mjs','celebrations.mjs','cookie-icon-32.png','cookie-icon-180.png','cookie-icon-192.png','cookie-icon-512.png','cookie-icon-maskable.png','index.html','i18n.mjs','local-boot.mjs','local-project.mjs','manifest.webmanifest','progress.mjs','project-store.mjs','style.css','sw.js'].sort();
+// Unmodified files from the pinned PDF.js distribution, plus its licenses.
+const PDF_VENDOR=Object.freeze({
+ 'pdf-engine.mjs':'522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42',
+ 'pdf-worker.mjs':'b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31',
+ 'jbig2_nowasm_fallback.js':'70150223396487e1ccfef7eac61fc780074ad7fcc9e843b702a8a3bc23107494',
+ 'pdf-engine-LICENSE.txt':'1300d48e3781c171b22376cb30bd369e4bbce47b7157aef734eabfbae297bf7b',
+});
+
+export const PUBLIC_FILES=['_headers','achievements.mjs','app.mjs','celebrations.mjs','diagnostics.mjs','cookie-icon-32.png','cookie-icon-180.png','cookie-icon-192.png','cookie-icon-512.png','cookie-icon-maskable.png','index.html','i18n.mjs','local-boot.mjs','local-project.mjs','manifest.webmanifest','progress.mjs','project-store.mjs','style.css','sw.js','pdf-import.mjs',...Object.keys(PDF_VENDOR)].sort();
 export async function readPublicFiles(directory){
  const actual=(await readdir(directory)).sort();
  if(JSON.stringify(actual)!==JSON.stringify(PUBLIC_FILES))throw Error('Unexpected public files; release stopped');
  const files=new Map();
  for(const name of PUBLIC_FILES){
   const bytes=await readFile(path.join(directory,name));
-  if(!name.endsWith('.png')&&/\.pdf\b|\/Users\/|\.cookie-stitch\.json\b/i.test(bytes.toString()))throw Error('Private data/reference in public file '+name);
+  if(Object.hasOwn(PDF_VENDOR,name)){
+   if(createHash('sha256').update(bytes).digest('hex')!==PDF_VENDOR[name])throw Error('Unexpected PDF dependency bytes in '+name);
+  }else if(!name.endsWith('.png')&&/\.pdf\b|\/Users\/|\.cookie-stitch\.json\b/i.test(bytes.toString()))throw Error('Private data/reference in public file '+name);
   files.set(name,bytes);
  }
  return files;
@@ -27,7 +38,7 @@ export async function prepareRelease({publicDir,out,bump,zip=execFileSync}){
  if(bump==='major'){major++;minor=0;patch=0;}else if(bump==='minor'){minor++;patch=0;}else patch++;
  const version=`${major}.${minor}.${patch}`,files=new Map(originals);
  for(const [name,bytes] of originals){
-  if(!/\.(html|mjs|js|css)$/.test(name))continue;
+  if(Object.hasOwn(PDF_VENDOR,name)||!/\.(html|mjs|js|css)$/.test(name))continue;
   let source=bytes.toString().replace(/\?v=[A-Za-z0-9._-]+/g,`?v=${version}`);
   if(name==='index.html')source=source.replace(match[0],`Version ${version}<`);
   if(name==='sw.js'){

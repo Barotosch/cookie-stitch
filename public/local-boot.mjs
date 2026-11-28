@@ -1,21 +1,24 @@
-import {LocalProjects,validateProject,MAX_FILE_BYTES} from './local-project.mjs?v=0.3.5';
-import {Progress} from './progress.mjs?v=0.3.5';
-import {availableRules} from './achievements.mjs?v=0.3.5';
-import {ProjectStore} from './project-store.mjs?v=0.3.5';
+import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.4';
+import {Progress} from './progress.mjs?v=0.4.4';
+import {availableRules} from './achievements.mjs?v=0.4.4';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.4';
 
-export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.3.5';
-import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.3.5';
+export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.4';
+import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.4';
+import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.4';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
-let beforeLeave,deleteFromWorkspace;
+let beforeLeave,deleteFromWorkspace,restoreInWorkspace;
 let deleteTarget;
 let busy=false;
 let listGeneration=0;
 
 export async function loadLocalProject(){
- const record=await projects.load();
- return record?{pkg:validateProject(record.pkg),instance:record.instance}:null;
+ try{
+  const record=await projects.load(status=>recordDiagnostic('template-lookup',status));
+  return record?{pkg:validateProject(record.pkg),instance:record.instance}:null;
+ }catch(error){recordDiagnostic('template-load-failed',{error:diagnosticError(error)});throw error;}
 }
 export const isProjectInstalled=(id,instance)=>projects.isInstalled(id,instance);
 function image(data){
@@ -26,14 +29,96 @@ function image(data){
   img.src=data;
  });
 }
-export async function importProjectFile(file,prepareSwitch){
+async function confirmBackup(pkg,savedAt){
+ const dialog=$('backupImportDialog'),{pattern,progress}=pkg;
+ const validDate=typeof savedAt==='string'&&Number.isFinite(Date.parse(savedAt));
+ $('backupImportSummary').textContent=t('replaceBackupSummary',{
+  title:pattern.title, date:validDate?new Date(savedAt).toLocaleString(language):t('unknownDate'),
+  done:fmt(progress.done.length),parked:fmt(progress.parked.length)
+ });
+ dialog.returnValue='';
+ dialog.showModal();
+ await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+ return dialog.returnValue==='restore';
+}
+export async function importProjectFile(file,prepareSwitch,workspace){
  if(!file||file.size>MAX_FILE_BYTES)throw new AppError('fileLimit');
- const pkg=validateProject(parseJson(await file.text()));
- const [symbols,overview]=await Promise.all([image(pkg.symbols),image(pkg.overview)]);
- if(symbols.width!==720||symbols.height!==336||overview.width!==512||overview.height!==900)throw new AppError('imageSize');
+ const incoming=parseJson(await file.text()),pkg=validateProject(incoming);
+ await Promise.all([image(pkg.symbols),image(pkg.overview)]);
+ const {pattern}=pkg;
+ const installed=await projects.get(pattern.id);
+ if(installed?.deleting)throw new AppError('projectDeletePending');
+ let existing;
+ if(installed){
+  const oldHash=installed.pkg?.pattern?.sourceHash;
+  if(typeof oldHash==='string'&&/^[a-f0-9]{64}$/.test(oldHash)&&oldHash!==pattern.sourceHash)throw new AppError('projectMismatch');
+  try{existing=validateProject(installed.pkg);}catch{/* A complete backup can repair the library record. */}
+ }
+ if(existing){
+  if(!sameBackupTemplate(existing,pkg,{images:false}))throw new AppError('projectMismatch');
+  if(existing.symbols!==pkg.symbols||existing.overview!==pkg.overview){
+   try{await Promise.all([image(existing.symbols),image(existing.overview)]);}
+   catch{existing=null;}
+  }
+  if(existing&&!sameBackupTemplate(existing,pkg))throw new AppError('projectMismatch');
+ }
+ if(workspace?.id===pattern.id){
+  if(!await confirmBackup(pkg,incoming.progress.savedAt))return;
+  if(!existing||installed.instance!==workspace.instance)throw new AppError('projectDeleteChanged');
+  workspace.apply(pkg.progress);
+  $('projectsDialog').close();
+  return;
+ }
+ const store=new ProjectStore(localStorage,pattern,{requireLock:true});
+ const replace=Boolean(installed||store.expectedRaw!==null);
+ if(replace&&!await confirmBackup(pkg,incoming.progress.savedAt))return;
  prepareSwitch?.();
- await projects.put(pkg);
+ try{
+  if(!await store.acquireWriteLock())throw new AppError('lockedElsewhere');
+  if(localStorage.getItem(store.key)!==store.expectedRaw)throw new StorageConflict();
+  if(!replace){
+   // Install the complete file in one database transaction.
+   await projects.put(pkg,{newOnly:true});
+  }else{
+   if(existing&&!await projects.isInstalled(pattern.id,installed.instance))throw new AppError('projectDeleteChanged');
+   // Save the existing project's progress independently of selecting it in the library.
+   const progress=new Progress(pattern);
+   let corrupt=false;
+   try{
+    if(store.expectedRaw!==null)progress.restore(JSON.parse(store.expectedRaw));
+    else if(existing)progress.restore(existing.progress);
+   }catch{corrupt=true;}
+   progress.restore(pkg.progress);
+   const installTemplate=!existing;
+   if(installTemplate){
+    await projects.put(pkg,{newOnly:!installed,repairInstance:installed&&(installed.instance??null),activate:false});
+   }
+   try{if(!installTemplate||store.expectedRaw!==null)store.save({...progress.backup(pkg.progress.view),localProject:true},{replaceCorrupt:corrupt});}
+   catch(error){if(installTemplate)throw new AppError('backupTemplateRecovered');throw error;}
+   try{await projects.activate(pattern.id);}
+   catch{throw new AppError('backupSavedSelectProject');}
+  }
+ }finally{store.releaseWriteLock();}
+ recordDiagnostic('project-imported');
  location.reload();
+}
+async function importPdfFile(file){
+ if(file.size>MAX_FILE_BYTES)throw new AppError('fileLimit');
+ const status=$('projectListStatus'),previous=status.textContent;
+ status.textContent=t('readingPdf');
+ try{
+  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.4');
+  const pkg=await readChartPdf(file);
+  if(await projects.get(pkg.pattern.id))throw new AppError('pdfAlreadyOpen');
+  const store=new ProjectStore(localStorage,pkg.pattern,{requireLock:true});
+  try{
+   if(!await store.acquireWriteLock())throw new AppError('lockedElsewhere');
+   if(store.read()!==null)throw new AppError('pdfAlreadyOpen');
+   beforeLeave?.();
+   await projects.put(pkg,{newOnly:true,duplicateError:'pdfAlreadyOpen'});
+  }finally{store.releaseWriteLock();}
+  location.reload();
+ }finally{status.textContent=previous;}
 }
 function setBusy(value){
  busy=value;
@@ -50,7 +135,8 @@ async function changeProject(action){
  error.textContent='';
  setBusy(true);
  try{await action();}
- catch(err){error.textContent=errorText(err);setBusy(false);}
+ catch(err){recordDiagnostic('project-change-failed',{error:diagnosticError(err)});error.textContent=errorText(err);}
+ finally{setBusy(false);}
 }
 function progressSummary(pkg){
  try{
@@ -59,7 +145,7 @@ function progressSummary(pkg){
   const backup=raw===null?pkg.progress:JSON.parse(raw);
   const state=new Progress(pkg.pattern);
   state.restore(backup);
-  const stitches=t('progressCount',{done:fmt(backup.done.length),total:fmt(pkg.pattern.cells.length)});
+  const stitches=t('progressCount',{done:fmt(backup.done.length),total:fmt(state.totalStitches)});
   const {discovered,unlocked}=state.achievements;
   const achievements=discovered?availableRules(pkg.pattern).filter(rule=>unlocked.includes(rule.id)).length:null;
   return {stitches,achievements};
@@ -147,11 +233,12 @@ function projectRow(record,activeId){
  li.append(button,remove);
  return li;
 }
-export async function openProjectList({activeId,beforeLeave:prepareSwitch,deleteCurrent}={}){
+export async function openProjectList({activeId,beforeLeave:prepareSwitch,deleteCurrent,restoreCurrent}={}){
  const dialog=$('projectsDialog');
  if(dialog.open||busy)return;
  beforeLeave=prepareSwitch;
  deleteFromWorkspace=deleteCurrent;
+ restoreInWorkspace=restoreCurrent;
  const generation=++listGeneration;
  $('projectList').replaceChildren();
  $('projectListError').textContent='';
@@ -159,11 +246,13 @@ export async function openProjectList({activeId,beforeLeave:prepareSwitch,delete
  dialog.showModal();
  try{
   const records=await projects.list(projectListRecord);
+  recordDiagnostic('project-list',{count:records.length,unavailable:records.filter(record=>record.invalid).length});
   if(!dialog.open||generation!==listGeneration)return;
   records.sort((a,b)=>Number(b.id===activeId)-Number(a.id===activeId)||a.pkg.pattern.title.localeCompare(b.pkg.pattern.title,language));
   $('projectList').replaceChildren(...records.map(record=>projectRow(record,activeId)));
   $('projectListStatus').textContent=records.length?'':t('emptyLibrary');
  }catch(err){
+  recordDiagnostic('project-list-failed',{error:diagnosticError(err)});
   if(dialog.open&&generation===listGeneration){
    $('projectListStatus').textContent='';
    $('projectListError').textContent=errorText(err);
@@ -195,11 +284,13 @@ confirmDelete.onclick=async()=>{
  $('deleteProjectError').textContent='';
  try{
   await removeProject(id,instance);
+  recordDiagnostic('project-deleted',{current});
   if(current){location.reload();return;}
   deleteDialog.close();
   row.remove();
   $('projectListStatus').textContent=$('projectList').childElementCount?t('projectDeleted'):t('emptyLibrary');
  }catch(error){
+  recordDiagnostic('project-delete-failed',{error:diagnosticError(error)});
   $('deleteProjectError').textContent=errorText(error,'projectDeleteFailed');
  }finally{
   setBusy(false);
@@ -215,7 +306,13 @@ $('localFile').onchange=event=>{
  event.target.value='';
  if(!file)return;
  const prepareSwitch=$('projectsDialog').open?beforeLeave:undefined;
- changeProject(()=>importProjectFile(file,prepareSwitch));
+ changeProject(()=>importProjectFile(file,prepareSwitch,restoreInWorkspace));
+};
+$('importPdf').onclick=()=>$('pdfFile').click();
+$('pdfFile').onchange=event=>{
+ const file=event.target.files[0];
+ event.target.value='';
+ if(file)changeProject(()=>importPdfFile(file));
 };
 $('chooseProject').onclick=()=>openProjectList();
 function withinTimeout(task,milliseconds=10000){
@@ -243,5 +340,8 @@ export async function prepareOffline(){
   }
   status.textContent=t('offlineReady');
  }catch{status.textContent=t('offlineFailed');}
- if(navigator.storage?.persist)try{await navigator.storage.persist();}catch{}
+ if(navigator.storage?.persist){
+  try{recordDiagnostic('storage-persistence',{granted:await navigator.storage.persist()});}
+  catch(error){recordDiagnostic('storage-persistence-failed',{error:diagnosticError(error)});}
+ }
 }

@@ -15,13 +15,13 @@ From the repository root, run:
 python3 -m http.server 8765 --directory public
 ```
 
-Open [localhost:8765](http://localhost:8765), select **My projects → Add project file**, and open [First Cookie](examples/first-cookie.cookie-stitch.json), the included demo with 480 stitches and empty progress. Choose **Continue stitching**. Try highlighting a thread colour, then park one thread or mark a stitch as finished.
+Open [localhost:8765](http://localhost:8765), select **My projects → Open backup**, and open [First Cookie](examples/first-cookie.cookie-stitch.json), the included demo with 480 stitches and empty progress. Choose **Continue stitching**. Try highlighting a thread colour, then park one thread or mark a stitch as finished.
 
-To use your own pattern, you need a prepared Cookie Stitch project file. Direct PDF and scan import are outside the current app.
+Use **My projects → Import PDF** for clean, full-coverage KG-Chart colour charts with numbered axes and a single DMC legend. The app checks coverage and every legend count before installing a new project. Tested examples are [Epic Pokémon Generations I and II, colour editions](https://lordlibidan.com/free-epic-pokemon-generations-cross-stitch-patterns/). The importer also accepts the legacy Artecy export layout verified with [Remember](https://artecy.com.au/rememberArtecy.pdf), including repeated border stitches and blank fabric. The Heaven and Earth Designs (HAED) full-cross-stitch chart-pack layout is verified with Gingerbread Cottage, including its multipage legend and repeated borders. The Fat Quarter Shop stitch-along layout is verified with Haunted Halloween, including blank fabric and visible backstitch lines. Progress tracks full cross stitches. Other HAED layouts and Unconventional X Stitch still need original samples for verification. The importer runs on the device. Scans and annotated exports are outside the supported input. Prepared Cookie Stitch project files still open through **Open backup**.
 
 ## Where your work lives
 
-Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Export backups to Files before clearing browser data or changing devices. A full project backup includes the pattern and progress, and can be opened on another device.
+Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Export backups to Files before clearing browser data or changing devices. A full project backup includes the pattern and progress, and can be opened on another device through **My projects → Open backup**. If the project is already on the device, confirm before replacing its saved stitch progress. Exports of the previous local recovery point also contain the pattern.
 
 To remove a project, open **My projects**, select **Delete project** beside its name, and confirm. This removes the local pattern, progress and recovery copy. Exported files are kept. Close any windows running an older app version before deleting a project.
 
@@ -37,6 +37,7 @@ npm test
 - `public/app.mjs` handles the stitching view and gestures.
 - `public/progress.mjs` handles stitch state, undo and backup validation.
 - `public/local-project.mjs` and `public/project-store.mjs` handle project files and local storage.
+- `public/pdf-import.mjs` handles the supported PDF layouts. The bundled PDF.js 6.5.438 legacy browser files and JBIG2 JavaScript fallback are pinned in the release tool and licensed separately in `public/pdf-engine-LICENSE.txt`.
 - `public/i18n.mjs` contains both languages. `public/sw.js` lists the files needed offline.
 - `tests/` exercises the app against synthetic projects.
 
