@@ -267,3 +267,29 @@ test('CB85 reference exports agree on cross-stitch cells and backstitches across
   assert.equal(lengths.filter(length=>length>0&&length<1).length,10);
  }finally{await Promise.all(tasks.map(task=>task.destroy()));}
 });
+
+test('unverified PDFs over the existing page limit are rejected before opening a page',async()=>{
+ const pdf={numPages:116,getPage(){assert.fail('unexpected page access');}};
+ await assert.rejects(extractChart(pdf,engine),error=>error.code==='unsupportedPdf');
+});
+
+test('Pulvis 18ct matches the independently reconstructed DMC grid and printed swatches',{
+ skip:!process.env.COOKIE_STITCH_PULVIS_PDF
+},async()=>{
+ globalThis.DOMMatrix ??= class {};
+ globalThis.Path2D ??= class {};
+ globalThis.ImageData ??= class {};
+ const pdfjs=await import('../public/pdf-engine.mjs');
+ pdfjs.GlobalWorkerOptions.workerSrc=new URL('../public/pdf-worker.mjs',import.meta.url).href;
+ const data=new Uint8Array(await readFile(process.env.COOKIE_STITCH_PULVIS_PDF));
+ const hash=value=>createHash('sha256').update(value).digest('hex');
+ const sourceHash=hash(data);
+ const task=pdfjs.getDocument({data,verbosity:0,stopAtErrors:true,isOffscreenCanvasSupported:false});
+ try{
+  const {width,height,cells,palette,pages,swatches}=await extractChart(await task.promise,pdfjs,sourceHash);
+  assert.deepEqual([width,height,cells.length,pages.length,palette.length,swatches.length],[507,700,354900,110,56,56]);
+  // Reference from original PDF character codes in column-major paint order and the printed key.
+  assert.equal(hash(cells.map(i=>palette[i].dmc).join(',')),'55285fa4ee547e4653c3b378cf345c4e1e3becb0384375bb3a4a305916bdc59d');
+  assert.equal(hash(palette.map(c=>c.dmc+'='+c.hex).join(',')),'3e1e23d542d827791ff9d1c72049b58ac0112fab802d9f3f9fd8f1d160fc0084');
+ }finally{await task.destroy();}
+});

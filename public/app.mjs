@@ -1,11 +1,11 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.5';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.5';
-import {Progress,supplementProgress} from './progress.mjs?v=0.4.5';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.5';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.5';
-import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.5';
-import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.5';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.5';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.6';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.6';
+import {Progress,supplementProgress} from './progress.mjs?v=0.4.6';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.6';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.6';
+import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.6';
+import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.6';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.6';
 
 const $=id=>document.getElementById(id);
 localizePage(document);

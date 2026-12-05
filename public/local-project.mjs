@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.5';
-import {Progress} from './progress.mjs?v=0.4.5';
+import {AppError} from './i18n.mjs?v=0.4.6';
+import {Progress} from './progress.mjs?v=0.4.6';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);

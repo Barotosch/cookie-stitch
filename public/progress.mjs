@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.5';
-import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements,stitchCount} from './achievements.mjs?v=0.4.5';
+import {AppError} from './i18n.mjs?v=0.4.6';
+import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements,stitchCount} from './achievements.mjs?v=0.4.6';
 // Keep only view settings the workspace can use, including on direct backup restore.
 function safeView(view,colourCount){
  const result={};

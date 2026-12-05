@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.5';
-import {Progress} from './progress.mjs?v=0.4.5';
+import {AppError} from './i18n.mjs?v=0.4.6';
+import {Progress} from './progress.mjs?v=0.4.6';
 
 const threadCode=/^(?:[a-z]{0,2}[0-9]{1,6}|ecru|blanc|white)$/i;
 const near=(a,b,tolerance=.16)=>Math.abs(a-b)<=tolerance;
@@ -543,13 +543,84 @@ async function readFatQuarterChart(pdf,openPage,{OPS,AnnotationMode},cover){
   sourceFrame:frame.box,strandSettings,...(backstitches.length?{backstitches}:{})};
 }
 
-export async function extractChart(pdf,{OPS,AnnotationMode}){
- if(pdf.numPages<2||pdf.numPages>100)throw unsupported();
+// The checked 18ct edition prints 110 overlapping panels and a two-column key.
+// Scope this layout (and its page-limit exception) to the verified original.
+const pulvis18Hash='8fc75b5a00cafcefad32b06db23f8c9305188cef347fa43900732d264f278b89';
+
+async function pulvisLegend(page,OPS,usage){
+ const text=await positionedText(page,true);
+ const glyphs=text.filter(item=>near(item.left,73.5)||near(item.left,339.75));
+ const {fnArray,argsArray}=await page.getOperatorList();
+ const images=argsArray.filter((_,i)=>fnArray[i]===OPS.paintImageXObject);
+ if(glyphs.length!==56||images.length!==glyphs.length||usage.size!==glyphs.length)throw unsupported();
+ const symbols=new Map(),swatches=[],palette=[];
+ // This key paints one solid RGB image per floss, in the same row/column order as the symbols.
+ for(const [i,glyph] of glyphs.entries()){
+  const number=text.find(item=>near(item.baseline,glyph.baseline+3)&&item.left>glyph.left+20&&item.left<glyph.left+40&&threadCode.test(item.value));
+  if(!number||!usage.has(number.value)||symbols.has(glyph.value))throw unsupported();
+  const image=await new Promise(resolve=>page.objs.get(images[i][0],resolve));
+  if(image?.kind!==2||image.data?.length!==90*45*3)throw unsupported();
+  const rgb=image.data.subarray(0,3);
+  if(!image.data.every((byte,j)=>byte===rgb[j%3]))throw unsupported();
+  const hex='#'+Array.from(rgb,byte=>byte.toString(16).padStart(2,'0')).join('');
+  palette.push({dmc:number.value,hex,count:usage.get(number.value)});
+  symbols.set(glyph.value,i);
+  swatches.push({page:114,left:glyph.left-1.5,top:glyph.baseline-7.5,width:12,height:12,color:hex,inkOnly:true});
+ }
+ return {symbols,swatches,palette};
+}
+
+async function readPulvisChart(openPage,OPS){
+ const readText=async n=>{
+  const page=await openPage(n);
+  try{return await positionedText(page,true);}
+  finally{page.cleanup();}
+ };
+ const usage=new Map();
+ for(const n of [115,116]){
+  const text=await readText(n);
+  for(const thread of text.filter(item=>near(item.left,93.09)&&threadCode.test(item.value))){
+   const row=text.filter(item=>near(item.baseline,thread.baseline));
+   const count=row.find(item=>item.left>245&&item.left<280&&/^\d+$/.test(item.value));
+   if(!count||usage.has(thread.value)||!row.some(item=>near(item.left,340.38)&&item.value==='0'))throw unsupported();
+   usage.set(thread.value,Number(count.value));
+  }
+ }
+ const key=await openPage(114);
+ let legend;
+ try{legend=await pulvisLegend(key,OPS,usage);}
+ finally{key.cleanup();}
+ const {symbols,palette,swatches}=legend,width=507,height=700,cells=Array(width*height),pages=[];
+ for(let panel=0;panel<110;panel++){
+  const page=panel+2,text=await readText(page);
+  const x=panel%10*51,y=Math.floor(panel/10)*66;
+  const area={page,x,y,width:Math.min(54,width-x),height:Math.min(69,height-y)};
+  const tile=Array(area.width*area.height).fill(-1);
+  if(!text.some(item=>item.value==='Page '+(panel+1)))throw unsupported();
+  for(const item of text.filter(item=>near(item.height,8.16))){
+   const col=Math.round((item.left-20.4)/(72/7)),row=Math.round((item.baseline-62.8)/(72/7));
+   const index=row*area.width+col;
+   if(col<0||col>=area.width||row<0||row>=area.height||tile[index]!==-1||!symbols.has(item.value))throw unsupported();
+   tile[index]=symbols.get(item.value);
+  }
+  if(tile.includes(-1))throw unsupported();
+  placeTile(cells,width,height,{area,cells:tile});
+  pages.push(area);
+ }
+ verifyChart(cells,palette);
+ // The key prints horizontal table rules against several glyphs. Render its text in isolation.
+ const symbolFilter=(index,list)=>list.fnArray[index]!==OPS.constructPath&&list.fnArray[index]!==OPS.paintImageXObject;
+ return {title:'Pulvis (2 over 1)',width,height,palette,cells,pages,swatches,symbolFilter};
+}
+
+export async function extractChart(pdf,{OPS,AnnotationMode},sourceHash){
  const openPage=async n=>{
   const page=await pdf.getPage(n);
   if(page.rotate!==0||page.userUnit!==1||page.view[0]!==0||page.view[1]!==0||page.view[2]>900||page.view[3]>900||(await page.getAnnotations()).length)throw unsupported();
   return page;
  };
+ if(sourceHash===pulvis18Hash&&pdf.numPages===116)return readPulvisChart(openPage,OPS);
+ if(pdf.numPages<2||pdf.numPages>100)throw unsupported();
  const readPage=async n=>{
   const page=await openPage(n);
   try{return await geometry(page,OPS,AnnotationMode.DISABLE);}
@@ -604,7 +675,7 @@ function colorizeInk(context,x,y,hex,coloredInk){
  context.putImageData(image,x,y);
 }
 
-async function drawSymbols(pdf,swatches,defaultPage,annotationMode){
+async function drawSymbols(pdf,swatches,defaultPage,annotationMode,operationsFilter){
  const scale=4,atlas=canvas(720,336),context=atlas.getContext('2d'),byPage=new Map();
  for(const [index,rect] of swatches.entries()){
   const n=rect.page??defaultPage;
@@ -615,7 +686,7 @@ async function drawSymbols(pdf,swatches,defaultPage,annotationMode){
   const page=await pdf.getPage(n),viewport=page.getViewport({scale});
   const sheet=canvas(Math.ceil(viewport.width),Math.ceil(viewport.height));
   try{
-   await page.render({canvas:sheet,viewport,annotationMode}).promise;
+   await page.render({canvas:sheet,viewport,annotationMode,operationsFilter}).promise;
    for(const [i,rect] of tiles){
     const x=(i%15)*48,y=Math.floor(i/15)*48;
     context.drawImage(sheet,Math.round(rect.left*scale),Math.round(rect.top*scale),Math.round(rect.width*scale),Math.round(rect.height*scale),x,y,48,48);
@@ -721,19 +792,19 @@ function drawOverview({width,height,cells,palette,backstitches}){
 }
 
 export async function readChartPdf(file){
- const engine=await import('./pdf-engine.mjs?v=0.4.5');
- engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.5',import.meta.url).href;
+ const engine=await import('./pdf-engine.mjs?v=0.4.6');
+ engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.6',import.meta.url).href;
  const data=new Uint8Array(await file.arrayBuffer());
  if(new TextDecoder().decode(data.subarray(0,5))!=='%PDF-')throw unsupported();
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
  const sourceHash=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
- const task=engine.getDocument({data,stopAtErrors:true,useWasm:false,useWorkerFetch:true,wasmUrl:new URL('./',import.meta.url).href,disableFontFace:true,maxImageSize:4_000_000});
+ const task=engine.getDocument({data,...(sourceHash===pulvis18Hash?{isOffscreenCanvasSupported:false}:{}),stopAtErrors:true,useWasm:false,useWorkerFetch:true,wasmUrl:new URL('./',import.meta.url).href,disableFontFace:true,maxImageSize:4_000_000});
  try{
   const pdf=await task.promise;
-  const {swatches,symbolPage=pdf.numPages,sourceFrame,strandSettings=[],...chart}=await extractChart(pdf,engine);
+  const {swatches,symbolFilter,symbolPage=pdf.numPages,sourceFrame,strandSettings=[],...chart}=await extractChart(pdf,engine,sourceHash);
   const pattern={...chart,id:'pdf-'+sourceHash,sourceHash,sourceName:file.name.slice(0,255)};
   if(sourceFrame)await verifyVisibleGrid(pdf,chart,sourceFrame,engine.AnnotationMode.DISABLE);
-  const symbols=await drawSymbols(pdf,swatches,symbolPage,engine.AnnotationMode.DISABLE);
+  const symbols=await drawSymbols(pdf,swatches,symbolPage,engine.AnnotationMode.DISABLE,symbolFilter);
   const initialProgress=new Progress(pattern).backup();
   if(strandSettings.length)initialProgress.backstitchStrands=strandSettings;
   return {app:'cookie-stitch-project',version:chart.backstitches?3:chart.cells.includes(null)?2:1,pattern,symbols,overview:drawOverview(pattern),progress:initialProgress};

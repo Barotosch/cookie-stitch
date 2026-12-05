@@ -1,11 +1,11 @@
-import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.5';
-import {Progress} from './progress.mjs?v=0.4.5';
-import {availableRules} from './achievements.mjs?v=0.4.5';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.5';
+import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.6';
+import {Progress} from './progress.mjs?v=0.4.6';
+import {availableRules} from './achievements.mjs?v=0.4.6';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.6';
 
-export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.5';
-import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.5';
-import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.5';
+export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.6';
+import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.6';
+import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.6';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
@@ -109,7 +109,7 @@ async function importPdfFile(file){
  const status=$('projectListStatus'),previous=status.textContent;
  status.textContent=t('readingPdf');
  try{
-  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.5');
+  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.6');
   const pkg=await readChartPdf(file);
   if(await projects.get(pkg.pattern.id))throw new AppError('pdfAlreadyOpen');
   const store=new ProjectStore(localStorage,pkg.pattern,{requireLock:true});
