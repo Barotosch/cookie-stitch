@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#fbf6ed"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cookie Stitch">
 <meta name="description" content="Find colours, park threads and keep going one stitch at a time." data-i18n-content="metaDescription">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="cookie-icon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="cookie-icon-180.png" sizes="180x180">
-<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.4.6">
+<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.4.7">
 </head>
 <body>
 <section id="importPanel" class="local-import" aria-labelledby="welcomeTitle">
@@ -13,7 +13,7 @@
   <img class="welcome-logo" src="cookie-icon-192.png" width="112" height="112" alt="">
   <h1 id="welcomeTitle">Cookie Stitch</h1>
   <p class="welcome-tagline">ONE LITTLE STITCH AT A TIME</p>
-  <span class="welcome-version">Version 0.4.6</span>
+  <span class="welcome-version">Version 0.4.7</span>
   <div id="welcomeProject" class="welcome-project" hidden>
    <div class="eyebrow" data-i18n="welcomeProjectLabel">YOUR PROJECT</div><h2 id="welcomeProjectTitle"></h2>
    <div class="welcome-progress-track"><div id="welcomeProgressFill"></div></div>
@@ -88,6 +88,45 @@
 </main>
 </div>
 <dialog id="infoDialog"><button class="dialog-close icon-button" aria-label="Close" data-i18n-aria-label="close">×</button><div id="dialogContent"></div><button class="primary-button dialog-ok" data-i18n="okay">Got it</button></dialog>
+<dialog id="skeinDialog" class="skein-dialog" aria-labelledby="skeinTitle">
+ <header class="skein-heading">
+  <div><h2 id="skeinTitle" data-i18n="skeinCalculator">Skein calculator</h2><p id="skeinProject"></p></div>
+  <form method="dialog"><button class="icon-button" id="closeSkein" aria-label="Close" data-i18n-aria-label="close" autofocus>×</button></form>
+ </header>
+ <fieldset class="skein-settings">
+  <legend data-i18n="skeinSettings">Fabric and floss</legend>
+  <div class="skein-fields">
+   <label><span data-i18n="skeinFabricCount">Fabric count</span><select id="skeinFabricCount"></select></label>
+   <label><span data-i18n="skeinStrands">Strands per stitch</span><select id="skeinStrands"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select></label>
+   <label><span data-i18n="skeinOver">Stitch over</span><select id="skeinOver"><option value="1" data-i18n="skeinOneThread">1 thread</option><option value="2" data-i18n="skeinTwoThreads">2 threads</option></select></label>
+  </div>
+  <p id="skeinDensity"></p>
+ </fieldset>
+ <section aria-labelledby="skeinListTitle">
+  <div class="skein-list-header">
+   <div><h3 id="skeinListTitle" data-i18n="skeinShoppingList">Shopping list</h3><p id="skeinSource" aria-live="polite"></p></div>
+   <div class="skein-scope" role="group" aria-label="Calculate floss for" data-i18n-aria-label="skeinScope">
+    <button id="skeinWhole" type="button" aria-pressed="true" data-i18n="skeinWhole">Whole project</button>
+    <button id="skeinRemaining" type="button" aria-pressed="false" data-i18n="skeinRemaining">Still to stitch</button>
+   </div>
+  </div>
+  <p id="skeinCrossesOnly" data-i18n="skeinCrossesOnly" hidden>This estimate covers cross stitches.</p>
+  <p id="skeinProgressUnavailable" data-i18n="skeinProgressUnavailable" hidden>Open this project for editing to estimate the stitches left.</p>
+  <p id="skeinEmpty" data-i18n="skeinEmpty" hidden>No cross stitches left to stitch.</p>
+  <div id="skeinTable" class="skein-table-wrap" role="region" aria-labelledby="skeinListTitle" tabindex="0">
+   <table>
+    <thead><tr><th scope="col" data-i18n="skeinColour">DMC colour</th><th scope="col" id="skeinStitchHeading"></th><th scope="col" id="skeinAmountHeading"></th><th scope="col" data-i18n="skeinWholeSkeins">Whole skeins</th></tr></thead>
+    <tbody id="skeinRows"></tbody>
+   </table>
+  </div>
+  <footer class="skein-footer">
+   <p data-i18n="skeinLength">DMC Mouliné · 8 m per skein</p>
+   <button class="primary-button" id="skeinCopy" type="button" data-i18n="skeinCopy">Copy shopping list</button>
+  </footer>
+  <p id="skeinStatus" role="status"></p>
+  <label id="skeinCopyFallback" hidden><span data-i18n="skeinCopyManually">Shopping list to copy</span><textarea rows="4" readonly></textarea></label>
+ </section>
+</dialog>
 <dialog id="projectsDialog" class="projects-dialog" aria-labelledby="projectsTitle">
  <header class="projects-header">
   <h2 id="projectsTitle" data-i18n="projects">My projects</h2>
@@ -131,6 +170,7 @@
 </dialog>
 <div id="projectMenu" class="project-menu" hidden>
  <button id="openLocalProject" data-i18n="switchProject">Switch project …</button>
+ <button id="openSkeinCalculator" type="button" aria-haspopup="dialog" data-i18n="skeinCalculator">Skein calculator</button>
  <button id="supplementProgress" data-i18n="supplement" hidden>Add prepared progress …</button>
  <details id="projectRecovery" class="project-recovery">
   <summary data-i18n="projectRecovery">Recovery</summary>
@@ -146,5 +186,5 @@
 <div id="storageWarning" role="alert" hidden><span data-i18n="saveWarning">Your latest changes could not be saved. Back them up to a file now.</span> <button id="emergencyBackup" data-i18n="saveNow">Back up now</button></div>
 <button id="achievementNotice" class="achievement-notice" role="status" hidden></button>
 <div id="toast" role="status" class="toast" hidden></div>
-<script type="module" src="app.mjs?v=0.4.6"></script>
+<script type="module" src="app.mjs?v=0.4.7"></script>
 </body></html>

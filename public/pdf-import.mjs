@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.6';
-import {Progress} from './progress.mjs?v=0.4.6';
+import {AppError} from './i18n.mjs?v=0.4.7';
+import {Progress} from './progress.mjs?v=0.4.7';
 
 const threadCode=/^(?:[a-z]{0,2}[0-9]{1,6}|ecru|blanc|white)$/i;
 const near=(a,b,tolerance=.16)=>Math.abs(a-b)<=tolerance;
@@ -563,7 +563,7 @@ async function pulvisLegend(page,OPS,usage){
   const rgb=image.data.subarray(0,3);
   if(!image.data.every((byte,j)=>byte===rgb[j%3]))throw unsupported();
   const hex='#'+Array.from(rgb,byte=>byte.toString(16).padStart(2,'0')).join('');
-  palette.push({dmc:number.value,hex,count:usage.get(number.value)});
+  palette.push({dmc:number.value,hex,count:usage.get(number.value).count});
   symbols.set(glyph.value,i);
   swatches.push({page:114,left:glyph.left-1.5,top:glyph.baseline-7.5,width:12,height:12,color:hex,inkOnly:true});
  }
@@ -582,8 +582,12 @@ async function readPulvisChart(openPage,OPS){
   for(const thread of text.filter(item=>near(item.left,93.09)&&threadCode.test(item.value))){
    const row=text.filter(item=>near(item.baseline,thread.baseline));
    const count=row.find(item=>item.left>245&&item.left<280&&/^\d+$/.test(item.value));
-   if(!count||usage.has(thread.value)||!row.some(item=>near(item.left,340.38)&&item.value==='0'))throw unsupported();
-   usage.set(thread.value,Number(count.value));
+   const totals=row.filter(item=>item.left>470&&item.left<500&&/^\d+\.\d$/.test(item.value));
+   const fullLength=row.find(item=>item.left>350&&item.left<395&&/^\d+\.\d$/.test(item.value));
+   if(!count||totals.length!==1||totals[0].value!==fullLength?.value||usage.has(thread.value)
+    ||!row.some(item=>near(item.left,340.38)&&item.value==='0')
+    ||!row.some(item=>near(item.left,419.37)&&item.value==='0.0'))throw unsupported();
+   usage.set(thread.value,{count:Number(count.value),decimetres:Number(totals[0].value.replace('.',''))});
   }
  }
  const key=await openPage(114);
@@ -610,7 +614,8 @@ async function readPulvisChart(openPage,OPS){
  verifyChart(cells,palette);
  // The key prints horizontal table rules against several glyphs. Render its text in isolation.
  const symbolFilter=(index,list)=>list.fnArray[index]!==OPS.constructPath&&list.fnArray[index]!==OPS.paintImageXObject;
- return {title:'Pulvis (2 over 1)',width,height,palette,cells,pages,swatches,symbolFilter};
+ const flossUsage={fabricCount:18,strands:2,over:1,decimetres:palette.map(colour=>usage.get(colour.dmc).decimetres)};
+ return {title:'Pulvis (2 over 1)',width,height,palette,cells,pages,swatches,symbolFilter,flossUsage};
 }
 
 export async function extractChart(pdf,{OPS,AnnotationMode},sourceHash){
@@ -792,8 +797,8 @@ function drawOverview({width,height,cells,palette,backstitches}){
 }
 
 export async function readChartPdf(file){
- const engine=await import('./pdf-engine.mjs?v=0.4.6');
- engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.6',import.meta.url).href;
+ const engine=await import('./pdf-engine.mjs?v=0.4.7');
+ engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.7',import.meta.url).href;
  const data=new Uint8Array(await file.arrayBuffer());
  if(new TextDecoder().decode(data.subarray(0,5))!=='%PDF-')throw unsupported();
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
@@ -801,13 +806,13 @@ export async function readChartPdf(file){
  const task=engine.getDocument({data,...(sourceHash===pulvis18Hash?{isOffscreenCanvasSupported:false}:{}),stopAtErrors:true,useWasm:false,useWorkerFetch:true,wasmUrl:new URL('./',import.meta.url).href,disableFontFace:true,maxImageSize:4_000_000});
  try{
   const pdf=await task.promise;
-  const {swatches,symbolFilter,symbolPage=pdf.numPages,sourceFrame,strandSettings=[],...chart}=await extractChart(pdf,engine,sourceHash);
+  const {swatches,symbolFilter,symbolPage=pdf.numPages,sourceFrame,strandSettings=[],flossUsage,...chart}=await extractChart(pdf,engine,sourceHash);
   const pattern={...chart,id:'pdf-'+sourceHash,sourceHash,sourceName:file.name.slice(0,255)};
   if(sourceFrame)await verifyVisibleGrid(pdf,chart,sourceFrame,engine.AnnotationMode.DISABLE);
   const symbols=await drawSymbols(pdf,swatches,symbolPage,engine.AnnotationMode.DISABLE,symbolFilter);
   const initialProgress=new Progress(pattern).backup();
   if(strandSettings.length)initialProgress.backstitchStrands=strandSettings;
-  return {app:'cookie-stitch-project',version:chart.backstitches?3:chart.cells.includes(null)?2:1,pattern,symbols,overview:drawOverview(pattern),progress:initialProgress};
+  return {app:'cookie-stitch-project',version:chart.backstitches?3:chart.cells.includes(null)?2:1,pattern,symbols,overview:drawOverview(pattern),progress:initialProgress,...(flossUsage?{flossUsage}:{})};
  }catch{throw unsupported();}
  finally{await task.destroy();}
 }

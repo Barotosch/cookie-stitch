@@ -9,6 +9,7 @@ import {ProjectStore,StorageConflict} from '../public/project-store.mjs';
 import {exportProject,MAX_FILE_BYTES,minimapRect,validateProject,sameBackupTemplate} from '../public/local-project.mjs';
 import * as i18n from '../public/i18n.mjs';
 import {diagnosticError} from '../public/diagnostics.mjs';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from '../public/skein-calculator.mjs';
 const source=readFileSync(new URL('../public/app.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/bindLanguage\('welcomeLanguage'\);\s*prepareOffline\(\);\s*start\(\);\s*$/,'');
 const pattern={id:'ui-test',sourceHash:'a'.repeat(64),width:2,height:2,cells:[0,1,0,1],palette:[{dmc:'310',hex:'#000000',count:2},{dmc:'300',hex:'#b37b33',count:2}]};
 function setup(overrides={}){
@@ -17,7 +18,7 @@ function setup(overrides={}){
  nodes.set('projectLanguage',node());
  for(const match of source.matchAll(/\$\('([^']+)'\)/g)){if(!match[1].includes(' '))nodes.set(match[1],node());}
  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
- const context=vm.createContext({...i18n,diagnosticError,recordDiagnostic(){},progressInventory(){return {};},celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,MAX_FILE_BYTES,exportProject,minimapRect,validateProject,sameBackupTemplate,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
+ const context=vm.createContext({...i18n,diagnosticError,recordDiagnostic(){},progressInventory(){return {};},celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,MAX_FILE_BYTES,exportProject,minimapRect,validateProject,sameBackupTemplate,calculateSkeins,defaultSkeinSettings,fabricCounts,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
  vm.runInContext(source,context);
  vm.runInContext(`pattern=${JSON.stringify(pattern)};progress=new Progress(pattern);counts=progress.counts();`,context);
  return {context,nodes,events,storage};
@@ -26,6 +27,37 @@ test('palette buttons call the achievement integration with the viewed colour',(
  const {context}=setup();vm.runInContext('chooseColor(0);chooseColor(1);',context);
  const result=JSON.parse(vm.runInContext('JSON.stringify(progress.achievements)',context));
  assert.deepEqual(result.seenColors,[0,1]);assert.ok(result.unlocked.includes('palette-all'));
+});
+test('the project menu opens the skein calculator and saves fabric settings independently of stitch state',async()=>{
+ let copied='';
+ const {context,nodes,storage,events}=setup({navigator:{clipboard:{writeText:async text=>{copied=text;}}}});
+ vm.runInContext('projectStore=new ProjectStore(localStorage,pattern);progress.states.set([2,0,2,3]);bind();', context);
+ nodes.get('menuButton').onclick();
+ nodes.get('openSkeinCalculator').onclick();
+ assert.equal(nodes.get('skeinDialog').open,true);
+ assert.equal(nodes.get('projectMenu').hidden,true);
+ assert.equal(nodes.get('skeinFabricCount').value,'18');
+ assert.equal(nodes.get('skeinStitchHeading').textContent,'Cross stitches');
+ nodes.get('skeinRemaining').onclick();
+ await nodes.get('skeinCopy').onclick();
+ assert.equal(copied,'DMC 300 · 1 skein');
+ nodes.get('skeinFabricCount').value='14';
+ nodes.get('skeinFabricCount').onchange();
+ vm.runInContext('save();',context);
+ const saved=JSON.parse(storage.getItem('stichzeit:'+pattern.id));
+ assert.deepEqual(saved.done,[0,2]);
+ assert.deepEqual(saved.parked,[3]);
+ assert.deepEqual(saved.view.skein,{fabricCount:14,strands:2,over:1});
+ nodes.get('skeinDialog').close();
+ vm.runInContext('skeinSettings=undefined;applyView(progress.restore(JSON.parse(localStorage.getItem(projectStore.key))));',context);
+ nodes.get('openSkeinCalculator').onclick();
+ assert.equal(nodes.get('skeinFabricCount').value,'14');
+ nodes.get('skeinRemaining').onclick();
+ events.get('storage')({key:null,newValue:null});
+ assert.equal(nodes.get('skeinDialog').open,false);
+ nodes.get('openSkeinCalculator').onclick();
+ assert.equal(nodes.get('skeinRemaining').disabled,true);
+ assert.equal(nodes.get('skeinStitchHeading').textContent,'Cross stitches');
 });
 test('failed active project load still leaves the project picker enabled',async()=>{
  const {context,nodes}=setup({loadLocalProject:async()=>{throw Error('Damaged active project');}});

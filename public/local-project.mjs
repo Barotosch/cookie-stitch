@@ -1,11 +1,23 @@
-import {AppError} from './i18n.mjs?v=0.4.6';
-import {Progress} from './progress.mjs?v=0.4.6';
+import {AppError} from './i18n.mjs?v=0.4.7';
+import {Progress} from './progress.mjs?v=0.4.7';
+import {safeSkeinSettings} from './skein-calculator.mjs?v=0.4.7';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const text=(value,max)=>typeof value==='string'&&value.length<=max;
 // DMC identifiers include numbered threads, letter prefixes, and named whites.
 const dmcCode=/^(?:[a-z]{0,2}[0-9]{1,6}|ecru|blanc|white)$/i;
+
+function safeFlossUsage(value,palette){
+ const settings=safeSkeinSettings(value);
+ const decimetres=value?.decimetres;
+ if(!settings||!Array.isArray(decimetres)||decimetres.length!==palette.length
+  ||new Set(palette.map(colour=>colour.dmc.toUpperCase())).size!==palette.length)return undefined;
+ for(const [index,length] of decimetres.entries()){
+  if(!Number.isInteger(length)||length<0||length>1_000_000||Boolean(length)!==Boolean(palette[index].count))return undefined;
+ }
+ return {...settings,decimetres:[...decimetres]};
+}
 
 // Read IHDR before the browser allocates decoded image pixels.
 export function validateImage(data,name){
@@ -55,7 +67,8 @@ export function validateProject(pkg){
  const state=new Progress(pattern),view=state.restore(pkg.progress);
  const progress=state.backup(view,{includeBackstitch:pkg.progress.version>=5});
  if(typeof pkg.progress.savedAt==='string'&&pkg.progress.savedAt.length<=40)progress.savedAt=pkg.progress.savedAt;
- return {app:'cookie-stitch-project',version:pkg.version,pattern,symbols:validateImage(pkg.symbols,'symbols'),overview:validateImage(pkg.overview,'overview'),progress};
+ const flossUsage=pattern.backstitches?undefined:safeFlossUsage(pkg.flossUsage,palette);
+ return {app:'cookie-stitch-project',version:pkg.version,pattern,symbols:validateImage(pkg.symbols,'symbols'),overview:validateImage(pkg.overview,'overview'),progress,...(flossUsage?{flossUsage}:{})};
 }
 
 export function exportProject(pkg,progress){
@@ -162,6 +175,27 @@ export class LocalProjects {
    const tx=db.transaction(['templates','settings'],'readwrite'),request=tx.objectStore('templates').get(id);let failure=new AppError('projectActivateFailed');
    request.onsuccess=()=>{try{if(!request.result||request.result.deleting||request.result.pkg.pattern.id!==id)throw new AppError('projectMissing');validateProject(request.result.pkg);tx.objectStore('settings').put(id,'active');}catch(error){failure=error;tx.abort();}};
    tx.oncomplete=resolve;tx.onabort=()=>reject(failure);
+  });}finally{db.close();}
+ }
+ // Enrich an existing PDF template without replacing its initial or saved progress.
+ async addFlossUsage(incoming,instance){
+  incoming=validateProject(incoming);
+  if(!incoming.flossUsage)throw new AppError('pdfAlreadyOpen');
+  const db=await this.open();
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction('templates','readwrite'),store=tx.objectStore('templates');
+   const request=store.get(incoming.pattern.id);
+   let failure=new AppError('projectPutFailed');
+   request.onsuccess=()=>{try{
+    const record=request.result;
+    if(!record||record.deleting||record.instance!==instance)throw new AppError('projectDeleteChanged');
+    const installed=validateProject(record.pkg);
+    if(!sameBackupTemplate(installed,incoming,{images:false}))throw new AppError('projectMismatch');
+    if(installed.flossUsage)throw new AppError('pdfAlreadyOpen');
+    store.put({...record,pkg:{...record.pkg,flossUsage:incoming.flossUsage}});
+   }catch(error){failure=error;tx.abort();}};
+   tx.oncomplete=resolve;
+   tx.onabort=()=>reject(failure);
   });}finally{db.close();}
  }
  // Mark the record first so deletion can be retried if progress cleanup is interrupted.

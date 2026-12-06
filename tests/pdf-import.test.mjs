@@ -286,10 +286,15 @@ test('Pulvis 18ct matches the independently reconstructed DMC grid and printed s
  const sourceHash=hash(data);
  const task=pdfjs.getDocument({data,verbosity:0,stopAtErrors:true,isOffscreenCanvasSupported:false});
  try{
-  const {width,height,cells,palette,pages,swatches}=await extractChart(await task.promise,pdfjs,sourceHash);
+  const {width,height,cells,palette,pages,swatches,flossUsage}=await extractChart(await task.promise,pdfjs,sourceHash);
   assert.deepEqual([width,height,cells.length,pages.length,palette.length,swatches.length],[507,700,354900,110,56,56]);
   // Reference from original PDF character codes in column-major paint order and the printed key.
   assert.equal(hash(cells.map(i=>palette[i].dmc).join(',')),'55285fa4ee547e4653c3b378cf345c4e1e3becb0384375bb3a4a305916bdc59d');
   assert.equal(hash(palette.map(c=>c.dmc+'='+c.hex).join(',')),'3e1e23d542d827791ff9d1c72049b58ac0112fab802d9f3f9fd8f1d160fc0084');
+  const {decimetres,...settings}=flossUsage;
+  assert.deepEqual(settings,{fabricCount:18,strands:2,over:1});
+  // All 56 DMC/length pairs transcribed from the printed Total column on pages 115–116.
+  assert.equal(hash(palette.map((c,i)=>c.dmc+':'+decimetres[i]).sort().join(',')),
+   'ac2db013f078fd0825bd62aef506343bae8155dc50b9f3ccc6f73317d3859baa');
  }finally{await task.destroy();}
 });

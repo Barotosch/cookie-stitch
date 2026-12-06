@@ -1,11 +1,11 @@
-import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.6';
-import {Progress} from './progress.mjs?v=0.4.6';
-import {availableRules} from './achievements.mjs?v=0.4.6';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.6';
+import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.7';
+import {Progress} from './progress.mjs?v=0.4.7';
+import {availableRules} from './achievements.mjs?v=0.4.7';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.7';
 
-export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.6';
-import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.6';
-import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.6';
+export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.7';
+import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.7';
+import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.7';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
@@ -85,17 +85,19 @@ export async function importProjectFile(file,prepareSwitch,workspace){
    if(existing&&!await projects.isInstalled(pattern.id,installed.instance))throw new AppError('projectDeleteChanged');
    // Save the existing project's progress independently of selecting it in the library.
    const progress=new Progress(pattern);
+   let previousView;
    let corrupt=false;
    try{
-    if(store.expectedRaw!==null)progress.restore(JSON.parse(store.expectedRaw));
-    else if(existing)progress.restore(existing.progress);
+    if(store.expectedRaw!==null)previousView=progress.restore(JSON.parse(store.expectedRaw));
+    else if(existing)previousView=progress.restore(existing.progress);
    }catch{corrupt=true;}
-   progress.restore(pkg.progress);
+   const view=progress.restore(pkg.progress);
+   if(!view.skein&&previousView?.skein)view.skein=previousView.skein;
    const installTemplate=!existing;
    if(installTemplate){
     await projects.put(pkg,{newOnly:!installed,repairInstance:installed&&(installed.instance??null),activate:false});
    }
-   try{if(!installTemplate||store.expectedRaw!==null)store.save({...progress.backup(pkg.progress.view),localProject:true},{replaceCorrupt:corrupt});}
+   try{if(!installTemplate||store.expectedRaw!==null)store.save({...progress.backup(view),localProject:true},{replaceCorrupt:corrupt});}
    catch(error){if(installTemplate)throw new AppError('backupTemplateRecovered');throw error;}
    try{await projects.activate(pattern.id);}
    catch{throw new AppError('backupSavedSelectProject');}
@@ -109,9 +111,16 @@ async function importPdfFile(file){
  const status=$('projectListStatus'),previous=status.textContent;
  status.textContent=t('readingPdf');
  try{
-  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.6');
+  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.7');
   const pkg=await readChartPdf(file);
-  if(await projects.get(pkg.pattern.id))throw new AppError('pdfAlreadyOpen');
+  const installed=await projects.get(pkg.pattern.id);
+  if(installed){
+   if(!pkg.flossUsage)throw new AppError('pdfAlreadyOpen');
+   beforeLeave?.();
+   await projects.addFlossUsage(pkg,installed.instance);
+   location.reload();
+   return;
+  }
   const store=new ProjectStore(localStorage,pkg.pattern,{requireLock:true});
   try{
    if(!await store.acquireWriteLock())throw new AppError('lockedElsewhere');

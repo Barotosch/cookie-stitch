@@ -1,17 +1,18 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.6';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.6';
-import {Progress,supplementProgress} from './progress.mjs?v=0.4.6';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.6';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.6';
-import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.6';
-import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.6';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.6';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.7';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.7';
+import {Progress,supplementProgress} from './progress.mjs?v=0.4.7';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.7';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.7';
+import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.7';
+import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.7';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.7';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.4.7';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
 let currentPackage, projectInstance, projectStore, pattern, progress, symbols, overview, key, selected=0, mode='pan', isolate=true;
 let view={size:22,x:38,y:45}, cw=0,ch=0, frame=0, saveTimer, toastTimer, restoredBackup, stale=false, recoveryNeeded=false, workspaceDeleting=false;
-let progressSavePending=false;
+let progressSavePending=false,skeinSettings;
 const canvas=$('chart'),ctx=canvas.getContext('2d'),mini=$('minimap'),mctx=mini.getContext('2d');
 let achievementTimer,celebrations,celebrationReveal=0;
 function updateCollection(){const revealed=progress.achievements.discovered;$('focusCollection').hidden=!revealed;const brand=document.querySelector('.brand');brand.classList.toggle('collection-ready',revealed);if(revealed){brand.setAttribute('role','button');brand.setAttribute('tabindex','0');brand.setAttribute('aria-label',t('collectionOpen'));}else{brand.removeAttribute('role');brand.removeAttribute('tabindex');brand.setAttribute('aria-label','Cookie Stitch');}}
@@ -72,6 +73,7 @@ function buildPalette(){
 }
 function chooseColor(i){if(!Number.isInteger(i)||i<0||i>=pattern.palette.length)return;celebrations?.dismiss();selected=i;if(!stale)collect(false,i);updateUI();requestDraw();queueSave();}
 function updateUI(){
+ if(stale&&$('skeinDialog').open)$('skeinDialog').close();
  counts=progress.counts();const p=pattern.palette[selected];const remain=p.count-counts.done[selected];
  $('activeDmc').textContent=`DMC ${p.dmc}`;updateSymbol($('activeSymbol'),selected,36);
  $('activeRemaining').textContent=fmt(remain);$('activeParked').textContent=fmt(counts.parked[selected]);$('activeDone').textContent=fmt(counts.done[selected]);
@@ -83,7 +85,7 @@ function updateUI(){
  paletteButtons.forEach((b,i)=>{const p=pattern.palette[i],left=p.count-counts.done[i];b.classList.toggle('selected',i===selected);b.setAttribute('aria-pressed',String(i===selected));b.querySelector('.remaining').textContent=left?fmt(left):'✓';b.setAttribute('aria-label',t(pattern.backstitches?'paletteCrossColor':'paletteColor',{dmc:p.dmc,left:fmt(left),parked:fmt(counts.parked[i])}));});
  updateBackstitchUI();
 }
-function snapshotView(){return {size:view.size,x:view.x,y:view.y,color:selected,isolate};}
+function snapshotView(){return {size:view.size,x:view.x,y:view.y,color:selected,isolate,...(skeinSettings?{skein:skeinSettings}:{})};}
 function queueSave(){clearTimeout(saveTimer);if(stale)return;$('saveStatus').textContent=t('saving');saveTimer=setTimeout(save,300);}
 function changedProgress(action){
  if(!progressSavePending)recordDiagnostic('progress-awaiting-save',{action});
@@ -147,6 +149,7 @@ function applyView(v){
  if(Number.isFinite(v.y)&&Math.abs(v.y)<1e7)view.y=v.y;
  if(Number.isInteger(v.color)&&v.color>=0&&v.color<pattern.palette.length)selected=v.color;
  if(typeof v.isolate==='boolean')isolate=v.isolate;
+ if(v.skein)skeinSettings=v.skein;
  $('isolate').checked=isolate;$('focusIsolate').checked=isolate;
 }
 function requestDraw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
@@ -327,6 +330,81 @@ function showProjectMenu(open){
  $('projectMenu').hidden=!open;
  $('menuButton').setAttribute('aria-expanded',String(open));
 }
+function bindSkeinCalculator(){
+ const dialog=$('skeinDialog'), fabric=$('skeinFabricCount'), strands=$('skeinStrands'), over=$('skeinOver');
+ const whole=$('skeinWhole'), remainingButton=$('skeinRemaining'), copy=$('skeinCopy');
+ const fallback=$('skeinCopyFallback'), fallbackText=fallback.querySelector('textarea'), status=$('skeinStatus');
+ const oneDecimal=new Intl.NumberFormat(language,{minimumFractionDigits:1,maximumFractionDigits:1});
+ let settings,done,remaining,list;
+ fabric.replaceChildren(...fabricCounts.map(count=>{
+  const option=document.createElement('option');
+  option.value=String(count);option.textContent=count+' ct';
+  return option;
+ }));
+ function render(){
+  const {stitchesPerInch,usesMetres,supported,rows}=calculateSkeins(pattern.palette,done,settings,{
+   remaining,flossUsage:currentPackage?.flossUsage
+  });
+  $('skeinDensity').textContent=t('skeinDensity',{count:fmt(stitchesPerInch)});
+  $('skeinSource').textContent=t(usesMetres?(remaining?'skeinPatternRemaining':'skeinPatternMetres'):
+   supported?'skeinEstimate':'skeinUnavailable',{count:fmt(settings.fabricCount)});
+  $('skeinStitchHeading').textContent=t(remaining?'skeinStitchesLeft':'skeinCrosses');
+  $('skeinAmountHeading').textContent=t(usesMetres?(remaining?'skeinEstMetres':'skeinMetres'):'skeinEstSkeins');
+  whole.setAttribute('aria-pressed',String(!remaining));
+  remainingButton.setAttribute('aria-pressed',String(remaining));
+  $('skeinTable').hidden=!rows.length;
+  $('skeinEmpty').hidden=Boolean(rows.length);
+  const fragment=document.createDocumentFragment();
+  for(const row of rows){
+   const tr=document.createElement('tr'),heading=document.createElement('th'),swatch=document.createElement('span');
+   heading.scope='row';
+   swatch.className='skein-swatch';swatch.style.backgroundColor=row.hex;
+   swatch.setAttribute('aria-hidden','true');
+   heading.append(swatch,row.dmc);
+   tr.append(heading);
+   for(const value of [fmt(row.stitches),supported?oneDecimal.format(row.amount):'–',supported?fmt(row.whole):'–']){
+    const td=document.createElement('td');td.textContent=value;tr.append(td);
+   }
+   fragment.append(tr);
+  }
+  $('skeinRows').replaceChildren(fragment);
+  copy.disabled=!supported||!rows.length;
+  list=copy.disabled?'':rows.map(row=>'DMC '+row.dmc+' · '+t(row.whole===1?'skeinOneSkein':'skeinManySkeins',{count:fmt(row.whole)})).join('\n');
+  status.textContent='';fallback.hidden=true;
+ }
+ $('openSkeinCalculator').onclick=()=>{
+  if(pointers.size||progress.pending||dialog.open)return;
+  showProjectMenu(false);
+  settings=skeinSettings??defaultSkeinSettings(pattern);
+  fabric.value=String(settings.fabricCount);strands.value=String(settings.strands);over.value=String(settings.over);
+  done=progress.counts().done;remaining=false;
+  $('skeinProject').textContent=pattern.title;
+  $('skeinCrossesOnly').hidden=!pattern.backstitches?.length;
+  $('skeinProgressUnavailable').hidden=!stale;
+  remainingButton.disabled=stale;
+  render();dialog.showModal();
+ };
+ fabric.onchange=strands.onchange=over.onchange=()=>{
+  settings={fabricCount:Number(fabric.value),strands:Number(strands.value),over:Number(over.value)};
+  render();
+  if(stale)status.textContent=t('skeinReadOnly');
+  else{skeinSettings=settings;queueSave();}
+ };
+ whole.onclick=()=>{remaining=false;render();};
+ remainingButton.onclick=()=>{if(!stale){remaining=true;render();}};
+ copy.onclick=async()=>{
+  if(!list||(remaining&&stale))return;
+  const text=list;
+  try{
+   await navigator.clipboard.writeText(text);
+   if(dialog.open&&text===list)status.textContent=t('skeinCopied');
+  }catch{
+   if(!dialog.open||text!==list)return;
+   fallback.hidden=false;fallbackText.value=text;fallbackText.focus();fallbackText.select();
+  }
+ };
+ dialog.addEventListener('close',()=>$('menuButton').focus());
+}
 function bindLanguage(id,onChange){
  const select=$(id);
  select.value=language;
@@ -349,7 +427,7 @@ function applyBackup(backup){
  const merged=new Progress(pattern);
  merged.restore(progress.backup(snapshotView()));
  merged.restore(backup);
- const next=merged.backup(backup.view);
+ const next=merged.backup({...backup.view,skein:backup.view?.skein??skeinSettings});
  persistProgress({...next,localProject:true},'restore',{replaceCorrupt:recoveryNeeded});
  applyView(progress.restore(next));
  stale=false;recoveryNeeded=false;updateUI();updateCollection();clampView();requestDraw();queueSave();
@@ -433,6 +511,7 @@ function bind(){
  $('importInfo').onclick=()=>{info(t('localProjectTitle'),t('localProjectHelp'));};
  $('infoDialog').querySelector('.dialog-close').onclick=()=>$('infoDialog').close();$('infoDialog').querySelector('.dialog-ok').onclick=()=>$('infoDialog').close();
  $('menuButton').onclick=()=>showProjectMenu($('projectMenu').hidden);
+ bindSkeinCalculator();
  $('workspaceDiagnostics').onclick=()=>{showProjectMenu(false);exportDiagnostics();};
  bindLanguage('projectLanguage',saveBeforeProjectChange);
  document.addEventListener('click',e=>{if(!$('projectMenu').contains(e.target)&&!$('menuButton').contains(e.target))showProjectMenu(false);});
