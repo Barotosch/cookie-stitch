@@ -65,6 +65,17 @@ test('one complete file installs template, stitch states and view into empty sto
  assert.equal(reloads(),1);
 });
 
+test('unreadable and malformed files are rejected before confirming or installing a project',async()=>{
+ const {importBackup,projects,get,reloads}=setup();
+ const unavailable={size:50,async text(){throw new DOMException('File provider unavailable','NotReadableError');}};
+ await assert.rejects(importBackup(unavailable),{code:'backupReadFailed'});
+ await assert.rejects(importBackup(new Blob(['<html>Preview</html>'])),{code:'invalidJson'});
+ await assert.rejects(importBackup(file(fixture.progress)),{code:'progressBackupNeedsProject'});
+ assert.equal(get('backupImportDialog').open,false);
+ assert.deepEqual(await projects.list(),[]);
+ assert.equal(reloads(),0);
+});
+
 test('existing progress stays until confirmation and is available from local recovery',async()=>{
  const {importBackup,projects,storage,answerBackup,get,reloads}=setup();
  await projects.put(fixture);

@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.7';
-import {Progress} from './progress.mjs?v=0.4.7';
+import {AppError} from './i18n.mjs?v=0.4.8';
+import {Progress} from './progress.mjs?v=0.4.8';
 
 const threadCode=/^(?:[a-z]{0,2}[0-9]{1,6}|ecru|blanc|white)$/i;
 const near=(a,b,tolerance=.16)=>Math.abs(a-b)<=tolerance;
@@ -797,8 +797,8 @@ function drawOverview({width,height,cells,palette,backstitches}){
 }
 
 export async function readChartPdf(file){
- const engine=await import('./pdf-engine.mjs?v=0.4.7');
- engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.7',import.meta.url).href;
+ const engine=await import('./pdf-engine.mjs?v=0.4.8');
+ engine.GlobalWorkerOptions.workerSrc=new URL('./pdf-worker.mjs?v=0.4.8',import.meta.url).href;
  const data=new Uint8Array(await file.arrayBuffer());
  if(new TextDecoder().decode(data.subarray(0,5))!=='%PDF-')throw unsupported();
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data));

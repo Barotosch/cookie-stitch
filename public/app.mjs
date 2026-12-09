@@ -1,12 +1,12 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.7';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.7';
-import {Progress,supplementProgress} from './progress.mjs?v=0.4.7';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.7';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline,MAX_FILE_BYTES,exportProject,minimapRect} from './local-boot.mjs?v=0.4.7';
-import {validateProject,sameBackupTemplate} from './local-project.mjs?v=0.4.7';
-import {AppError,errorText,fmt,language,localizePage,parseJson,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.7';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.7';
-import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.4.7';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.8';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.8';
+import {Progress,supplementProgress} from './progress.mjs?v=0.4.8';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.8';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.4.8';
+import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.4.8';
+import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.8';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.8';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.4.8';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
@@ -295,22 +295,57 @@ function navigateMini(e){celebrations?.dismiss();const r=mini.getBoundingClientR
 mini.addEventListener('pointerdown',e=>{if(!pattern)return;e.preventDefault();mini.setPointerCapture(e.pointerId);navigateMini(e);});mini.addEventListener('pointermove',e=>{if(mini.hasPointerCapture(e.pointerId))navigateMini(e);});
 function changeHistory(kind){if(stale||!progress||pointers.size)return;celebrations?.dismiss();if(progress[kind]()){changedProgress(kind);updateUI();requestDraw();}}
 function nextColor(){const start=selected;for(let j=1;j<=pattern.palette.length;j++){const i=(start+j)%pattern.palette.length;if(pattern.palette[i].count-counts.done[i]>0){chooseColor(i);paletteButtons[i].scrollIntoView({block:'nearest'});toast(t('continueDmc',{dmc:pattern.palette[i].dmc}));return;}}toast(t(pattern.backstitches?'allCrossesDone':'allDone'));}
-function downloadProjectBackup(backup,prefix='cookie-stitch-project'){
- const content=exportProject(currentPackage,backup);
- const url=URL.createObjectURL(new Blob([content],{type:'application/json'}));
+let backupForDownload;
+function downloadBackupFile(file){
+ const url=URL.createObjectURL(file.slice(0,file.size,'application/octet-stream'));
  const link=document.createElement('a');
  link.href=url;
- link.download=`${prefix}-${fileTimestamp()}.json`;
- try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),2000);}
- recordDiagnostic('backup-download-requested',{filename:link.download,done:backup.done.length,parked:backup.parked?.length||0});
+ link.download=file.name;
+ document.body.append(link);
+ try{link.click();}finally{
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }
+ recordDiagnostic('backup-download-requested',{filename:file.name});
+ toast(t('backupDownloadRequested'));
 }
-function downloadBackup(){
+function backupExportError(error){
+ recordDiagnostic('backup-export-failed',{error:diagnosticError(error)});
+ toast(errorText(error,'backupExportFailed'));
+}
+async function saveProjectBackup(backup,prefix='cookie-stitch-project'){
+ const file=new File([exportProject(currentPackage,backup)],`${prefix}-${fileTimestamp()}.json`,{type:'application/json'});
+ // iPad Safari can identify itself as a Mac when using its desktop site mode.
+ const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+ const data={files:[file]};
+ if(!appleMobile||!navigator.share||!navigator.canShare?.(data)){
+  downloadBackupFile(file);
+  return;
+ }
+ try{await navigator.share(data);}
+ catch(error){
+  recordDiagnostic('backup-share-incomplete',{error:diagnosticError(error)});
+  // Sharing consumes the tap. The fallback needs its own user gesture.
+  backupForDownload=file;
+  $('backupDownloadDialog').showModal();
+ }
+}
+async function saveBackup(){
  if(!progress)return;
  try{
   if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}
-  downloadProjectBackup(progress.backup(snapshotView()));
-  toast(t('backupCreated'));
- }catch(error){recordDiagnostic('backup-download-failed',{error:diagnosticError(error)});toast(errorText(error));}
+  await saveProjectBackup(progress.backup(snapshotView()));
+ }catch(error){backupExportError(error);}
+}
+async function saveRecoveryBackup(){
+ let backup;
+ try{backup=projectStore.recovery();}
+ catch{toast(t('recoveryUnreadable'));return;}
+ if(!backup){toast(t('noRecovery'));return;}
+ showProjectMenu(false);
+ try{await saveProjectBackup(backup,'cookie-stitch-previous-project');}
+ catch(error){backupExportError(error);}
 }
 function exportDiagnostics(){
  try{downloadDiagnostics(document.querySelector('.welcome-version').textContent);}
@@ -505,8 +540,17 @@ function bind(){
  $('colorSearch').oninput=()=>{const q=$('colorSearch').value.trim().toLowerCase().replace(/^dmc\s*/, '').trim();let hits=0;paletteButtons.forEach((b,i)=>{b.hidden=!pattern.palette[i].dmc.toLowerCase().includes(q);b.style.display=b.hidden?'none':'';if(!b.hidden)hits++;});let empty=$('noColors');if(!hits&&!empty){empty=document.createElement('p');empty.id='noColors';empty.className='empty-palette';empty.textContent=t('noColors');$('palette').append(empty);}else if(hits&&empty)empty.remove();};
  $('nextColor').onclick=nextColor;$('undo').onclick=()=>changeHistory('undo');$('redo').onclick=()=>changeHistory('redo');
  $('zoomIn').onclick=()=>zoom(1.3);$('zoomOut').onclick=()=>zoom(1/1.3);$('fit').onclick=fit;
- $('backupButton').onclick=downloadBackup;$('emergencyBackup').onclick=downloadBackup;
- $('recoveryBackup').onclick=()=>{try{const data=projectStore.recovery();if(!data){toast(t('noRecovery'));return;}downloadProjectBackup(data,'cookie-stitch-previous-project');showProjectMenu(false);toast(t('recoveryExported'));}catch{toast(t('recoveryUnreadable'));}};
+ $('backupButton').onclick=saveBackup;$('emergencyBackup').onclick=saveBackup;
+ $('menuBackup').onclick=()=>{showProjectMenu(false);return saveBackup();};
+ $('recoveryBackup').onclick=saveRecoveryBackup;
+ const backupDownloadDialog=$('backupDownloadDialog');
+ backupDownloadDialog.addEventListener('close',()=>{if(!backupDownloadDialog.open)backupForDownload=null;});
+ $('downloadBackupFile').onclick=()=>{
+  const file=backupForDownload;
+  backupDownloadDialog.close();
+  if(!file)return;
+  try{downloadBackupFile(file);}catch(error){backupExportError(error);}
+ };
  $('helpButton').onclick=()=>info(t('helpTitle'),t('helpBody'));
  $('importInfo').onclick=()=>{info(t('localProjectTitle'),t('localProjectHelp'));};
  $('infoDialog').querySelector('.dialog-close').onclick=()=>$('infoDialog').close();$('infoDialog').querySelector('.dialog-ok').onclick=()=>$('infoDialog').close();
@@ -521,10 +565,10 @@ function bind(){
   const file=$('restoreInput').files[0];$('restoreInput').value='';
   if(!file)return;
   try{
-   if(file.size>MAX_FILE_BYTES)throw new AppError('restoreTooBig');
-   const incoming=parseJson(await file.text());
+   const incoming=await readBackupFile(file);
    if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))throw new AppError('invalidBackup');
    const pkg=incoming.app==='cookie-stitch-project'?validateProject(incoming):null;
+   if(pkg&&pkg.pattern.id!==pattern.id)throw new AppError('backupNeedsProjectList');
    if(pkg&&!sameBackupTemplate(currentPackage,pkg))throw new AppError('projectMismatch');
    const backup=pkg?pkg.progress:incoming;
    const safeView=new Progress(pattern).restore(backup);

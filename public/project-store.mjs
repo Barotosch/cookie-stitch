@@ -1,5 +1,5 @@
-import {AppError} from './i18n.mjs?v=0.4.7';
-import {Progress} from './progress.mjs?v=0.4.7';
+import {AppError} from './i18n.mjs?v=0.4.8';
+import {Progress} from './progress.mjs?v=0.4.8';
 
 export class StorageConflict extends AppError {
  constructor(){super('storageConflict');}

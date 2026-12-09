@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../public/sw.js',import.meta.url),'utf8');
 const version=source.match(/const CACHE='cookie-stitch-local-([^']+)'/)[1];
-const previousVersion='0.4.6';
+const previousVersion='0.4.7';
 function worker(fetch){
  const shell={name:'offline-shell'},timers=[];
  const context=vm.createContext({self:{addEventListener(){}},fetch,AbortController,Response,caches:{open:async()=>({match:async()=>shell})},setTimeout(fn){timers.push(fn);return 1;},clearTimeout(){}});
@@ -35,14 +35,14 @@ test('an already open tab can load an explicitly versioned module from its previ
   self:{addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:'https://example.test'},clients:{claim(){}}},
   URL,
   fetch(){assert.fail('A cached module should be served offline');},
-  caches:{keys:async()=>['cookie-stitch-local-0.4.2','cookie-stitch-local-'+previousVersion,'cookie-stitch-local-'+version],
+  caches:{keys:async()=>['cookie-stitch-local-0.4.6','cookie-stitch-local-'+previousVersion,'cookie-stitch-local-'+version],
    delete:async key=>deleted.push(key),match:async(request,{cacheName})=>{requests.push([request.url,cacheName]);return previousImport;}}
  });
  vm.runInContext(source,context);
  let activation,response;
  listeners.get('activate')({waitUntil(task){activation=task;}});
  await activation;
- assert.deepEqual(deleted,['cookie-stitch-local-0.4.2']);
+ assert.deepEqual(deleted,['cookie-stitch-local-0.4.6']);
  const url='https://example.test/pdf-import.mjs?v='+previousVersion;
  listeners.get('fetch')({request:{url,method:'GET',mode:'cors'},respondWith(task){response=task;}});
  assert.equal(await response,previousImport);

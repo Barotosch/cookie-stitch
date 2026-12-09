@@ -1,11 +1,10 @@
-import {LocalProjects,validateProject,sameBackupTemplate,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.7';
-import {Progress} from './progress.mjs?v=0.4.7';
-import {availableRules} from './achievements.mjs?v=0.4.7';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.7';
+import {LocalProjects,validateProject,sameBackupTemplate,readBackupFile,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.8';
+import {Progress} from './progress.mjs?v=0.4.8';
+import {availableRules} from './achievements.mjs?v=0.4.8';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.8';
 
-export {MAX_FILE_BYTES,exportProject,minimapRect} from './local-project.mjs?v=0.4.7';
-import {AppError,errorText,fmt,language,parseJson,t} from './i18n.mjs?v=0.4.7';
-import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.7';
+import {AppError,errorText,fmt,language,t} from './i18n.mjs?v=0.4.8';
+import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.8';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
@@ -44,8 +43,9 @@ async function confirmBackup(pkg,savedAt){
  return dialog.returnValue==='restore';
 }
 export async function importProjectFile(file,prepareSwitch,workspace){
- if(!file||file.size>MAX_FILE_BYTES)throw new AppError('fileLimit');
- const incoming=parseJson(await file.text()),pkg=validateProject(incoming);
+ const incoming=await readBackupFile(file);
+ if(incoming?.app==='stichzeit')throw new AppError('progressBackupNeedsProject');
+ const pkg=validateProject(incoming);
  await Promise.all([image(pkg.symbols),image(pkg.overview)]);
  const {pattern}=pkg;
  const installed=await projects.get(pattern.id);
@@ -111,7 +111,7 @@ async function importPdfFile(file){
  const status=$('projectListStatus'),previous=status.textContent;
  status.textContent=t('readingPdf');
  try{
-  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.7');
+  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.8');
   const pkg=await readChartPdf(file);
   const installed=await projects.get(pkg.pattern.id);
   if(installed){

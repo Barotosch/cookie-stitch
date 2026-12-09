@@ -6,10 +6,11 @@ import {celebrationFor,drawMilestoneCookie} from '../public/celebrations.mjs';
 import {Progress,supplementProgress} from '../public/progress.mjs';
 import {availableRules,updateAchievements} from '../public/achievements.mjs';
 import {ProjectStore,StorageConflict} from '../public/project-store.mjs';
-import {exportProject,MAX_FILE_BYTES,minimapRect,validateProject,sameBackupTemplate} from '../public/local-project.mjs';
+import {exportProject,minimapRect,validateProject,sameBackupTemplate,readBackupFile} from '../public/local-project.mjs';
 import * as i18n from '../public/i18n.mjs';
-import {diagnosticError} from '../public/diagnostics.mjs';
+import {diagnosticError,fileTimestamp} from '../public/diagnostics.mjs';
 import {calculateSkeins,defaultSkeinSettings,fabricCounts} from '../public/skein-calculator.mjs';
+import {fixture} from './fixture.mjs';
 const source=readFileSync(new URL('../public/app.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/bindLanguage\('welcomeLanguage'\);\s*prepareOffline\(\);\s*start\(\);\s*$/,'');
 const pattern={id:'ui-test',sourceHash:'a'.repeat(64),width:2,height:2,cells:[0,1,0,1],palette:[{dmc:'310',hex:'#000000',count:2},{dmc:'300',hex:'#b37b33',count:2}]};
 function setup(overrides={}){
@@ -18,7 +19,7 @@ function setup(overrides={}){
  nodes.set('projectLanguage',node());
  for(const match of source.matchAll(/\$\('([^']+)'\)/g)){if(!match[1].includes(' '))nodes.set(match[1],node());}
  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
- const context=vm.createContext({...i18n,diagnosticError,recordDiagnostic(){},progressInventory(){return {};},celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,MAX_FILE_BYTES,exportProject,minimapRect,validateProject,sameBackupTemplate,calculateSkeins,defaultSkeinSettings,fabricCounts,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
+ const context=vm.createContext({...i18n,diagnosticError,fileTimestamp,recordDiagnostic(){},progressInventory(){return {};},celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,exportProject,minimapRect,validateProject,sameBackupTemplate,readBackupFile,calculateSkeins,defaultSkeinSettings,fabricCounts,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
  vm.runInContext(source,context);
  vm.runInContext(`pattern=${JSON.stringify(pattern)};progress=new Progress(pattern);counts=progress.counts();`,context);
  return {context,nodes,events,storage};
@@ -191,6 +192,60 @@ test('null backup gets a readable error and never opens the restore confirmation
  await input.onchange();
  assert.equal(paragraph.textContent,'Choose a valid Cookie Stitch backup.');
  assert.equal(nodes.get('restoreDialog').open,false);
+});
+
+function setupBackupExport(navigator){
+ const downloads=[];
+ let blob;
+ const {context,nodes}=setup({navigator,File,URL:{createObjectURL(value){blob=value;return 'blob:test';}}});
+ vm.runInContext('bind()',context);
+ context.document.createElement=()=>({click(){downloads.push({name:this.download,blob});},remove(){}});
+ context.testPackage=fixture;
+ vm.runInContext('currentPackage=testPackage;pattern=currentPackage.pattern;progress=new Progress(pattern);progress.states.set([2,3]);',context);
+ return {nodes,downloads};
+}
+
+test('the iPad backup button shares a complete JSON file',async()=>{
+ const shared=[];
+ const {nodes,downloads}=setupBackupExport({
+  platform:'MacIntel',maxTouchPoints:5,userAgent:'Macintosh',canShare:({files})=>files[0].type==='application/json',
+  async share({files}){shared.push(files[0]);}
+ });
+ await nodes.get('backupButton').onclick();
+ const [file]=shared;
+ assert.match(file.name,/^cookie-stitch-project-.*\.json$/);
+ const project=validateProject(await readBackupFile(file));
+ assert.deepEqual(project.progress.done,[0]);
+ assert.deepEqual(project.progress.parked,[1]);
+ assert.equal(nodes.get('backupDownloadDialog').open,false);
+ assert.equal(nodes.get('toast').hidden,true);
+ assert.deepEqual(downloads,[]);
+});
+
+test('a failed or canceled share only downloads the same backup on a fresh tap',async()=>{
+ for(const name of ['NotAllowedError','AbortError']){
+  let shared;
+  const {nodes,downloads}=setupBackupExport({
+   userAgent:'iPad',canShare:()=>true,
+   async share({files}){[shared]=files;throw new DOMException('Sharing ended',name);}
+  });
+  await nodes.get('emergencyBackup').onclick();
+  assert.equal(nodes.get('backupDownloadDialog').open,true);
+  assert.deepEqual(downloads,[]);
+  nodes.get('downloadBackupFile').onclick();
+  const [file]=downloads;
+  assert.equal(file.name,shared.name);
+  assert.equal(file.blob.type,'application/octet-stream');
+  assert.equal(await file.blob.text(),await shared.text());
+ }
+});
+
+test('a browser without file sharing downloads a JSON backup directly',async()=>{
+ const {nodes,downloads}=setupBackupExport({userAgent:'iPhone',canShare:()=>false,share(){assert.fail('Sharing is unavailable');}});
+ await nodes.get('menuBackup').onclick();
+ assert.equal(nodes.get('backupDownloadDialog').open,false);
+ assert.match(downloads[0].name,/\.json$/);
+ assert.deepEqual((await readBackupFile(downloads[0].blob)).progress.done,[0]);
 });
 
 test('restore persists only supported view fields',()=>{

@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#fbf6ed"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cookie Stitch">
 <meta name="description" content="Find colours, park threads and keep going one stitch at a time." data-i18n-content="metaDescription">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="cookie-icon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="cookie-icon-180.png" sizes="180x180">
-<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.4.7">
+<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.4.8">
 </head>
 <body>
 <section id="importPanel" class="local-import" aria-labelledby="welcomeTitle">
@@ -13,7 +13,7 @@
   <img class="welcome-logo" src="cookie-icon-192.png" width="112" height="112" alt="">
   <h1 id="welcomeTitle">Cookie Stitch</h1>
   <p class="welcome-tagline">ONE LITTLE STITCH AT A TIME</p>
-  <span class="welcome-version">Version 0.4.7</span>
+  <span class="welcome-version">Version 0.4.8</span>
   <div id="welcomeProject" class="welcome-project" hidden>
    <div class="eyebrow" data-i18n="welcomeProjectLabel">YOUR PROJECT</div><h2 id="welcomeProjectTitle"></h2>
    <div class="welcome-progress-track"><div id="welcomeProgressFill"></div></div>
@@ -39,7 +39,7 @@
 <header class="app-header">
  <div class="brand" aria-label="Cookie Stitch"><img class="brand-icon" src="cookie-icon-192.png" width="44" height="44" alt=""><span class="brand-wordmark">Cookie Stitch<span class="brand-caption">ONE LITTLE STITCH AT A TIME</span></span></div>
  <span class="header-divider"></span><div class="project-heading"><h1 data-i18n="projectHeading">Your project</h1><span data-i18n="localDevice">On this device</span></div>
- <div class="header-right"><span id="saveStatus" class="save-status" role="status" data-i18n="loading">Loading …</span><button class="icon-button" id="helpButton" aria-label="Open help" data-i18n-aria-label="helpOpen" title="Help" data-i18n-title="help">?</button><button class="subtle-button" id="backupButton" data-i18n="backup">↓ Backup</button><button class="icon-button" id="menuButton" aria-expanded="false" aria-controls="projectMenu" aria-label="Open project menu" data-i18n-aria-label="projectMenuOpen" title="Project menu" data-i18n-title="projectMenu">•••</button></div>
+ <div class="header-right"><span id="saveStatus" class="save-status" role="status" data-i18n="loading">Loading …</span><button class="icon-button" id="helpButton" aria-label="Open help" data-i18n-aria-label="helpOpen" title="Help" data-i18n-title="help">?</button><button class="subtle-button" id="backupButton" data-i18n="backup">↓ Save backup</button><button class="icon-button" id="menuButton" aria-expanded="false" aria-controls="projectMenu" aria-label="Open project menu" data-i18n-aria-label="projectMenuOpen" title="Project menu" data-i18n-title="projectMenu">•••</button></div>
 </header>
 <main>
  <aside class="sidebar" id="sidebar">
@@ -136,7 +136,7 @@
  <ul id="projectList" class="project-list"></ul>
  <p id="projectListError" role="alert"></p>
  <footer class="projects-footer">
-  <button class="subtle-button" id="addProjectFile" data-i18n="openBackup">Open backup</button>
+  <button class="subtle-button" id="addProjectFile" data-i18n="openBackup">Import backup …</button>
   <button class="primary-button" id="importPdf" data-i18n="importPdf">Import PDF</button>
  </footer>
 </dialog>
@@ -148,6 +148,14 @@
  <div class="dialog-actions">
   <button class="subtle-button" id="cancelDeleteProject" data-i18n="cancel" autofocus>Cancel</button>
   <button class="primary-button danger-button" id="confirmDeleteProject" data-i18n="deleteProject">Delete project</button>
+ </div>
+</dialog>
+<dialog id="backupDownloadDialog" aria-labelledby="backupDownloadTitle" aria-describedby="backupDownloadHelp">
+ <h2 id="backupDownloadTitle" data-i18n="backupDownloadTitle">Download backup</h2>
+ <p id="backupDownloadHelp" data-i18n="backupShareIncomplete">Sharing ended. You can also download the backup file.</p>
+ <div class="dialog-actions">
+  <form method="dialog"><button class="subtle-button" data-i18n="cancel" autofocus>Cancel</button></form>
+  <button class="primary-button" id="downloadBackupFile" data-i18n="backupDownloadTitle">Download backup</button>
  </div>
 </dialog>
 <dialog id="backupImportDialog" aria-labelledby="backupImportTitle" aria-describedby="backupImportSummary">
@@ -169,7 +177,8 @@
  </div>
 </dialog>
 <div id="projectMenu" class="project-menu" hidden>
- <button id="openLocalProject" data-i18n="switchProject">Switch project …</button>
+ <button id="openLocalProject" data-i18n="switchProject">My projects …</button>
+ <button id="menuBackup" class="compact-backup" data-i18n="backup">↓ Save backup</button>
  <button id="openSkeinCalculator" type="button" aria-haspopup="dialog" data-i18n="skeinCalculator">Skein calculator</button>
  <button id="supplementProgress" data-i18n="supplement" hidden>Add prepared progress …</button>
  <details id="projectRecovery" class="project-recovery">
@@ -186,5 +195,5 @@
 <div id="storageWarning" role="alert" hidden><span data-i18n="saveWarning">Your latest changes could not be saved. Back them up to a file now.</span> <button id="emergencyBackup" data-i18n="saveNow">Back up now</button></div>
 <button id="achievementNotice" class="achievement-notice" role="status" hidden></button>
 <div id="toast" role="status" class="toast" hidden></div>
-<script type="module" src="app.mjs?v=0.4.7"></script>
+<script type="module" src="app.mjs?v=0.4.8"></script>
 </body></html>

@@ -1,6 +1,6 @@
-import {AppError} from './i18n.mjs?v=0.4.7';
-import {Progress} from './progress.mjs?v=0.4.7';
-import {safeSkeinSettings} from './skein-calculator.mjs?v=0.4.7';
+import {AppError,parseJson} from './i18n.mjs?v=0.4.8';
+import {Progress} from './progress.mjs?v=0.4.8';
+import {safeSkeinSettings} from './skein-calculator.mjs?v=0.4.8';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -76,6 +76,13 @@ export function exportProject(pkg,progress){
  const content=JSON.stringify(normalized);
  if(new Blob([content]).size>MAX_FILE_BYTES)throw new AppError('exportLimit');
  return content;
+}
+
+export async function readBackupFile(file){
+ if(!file||file.size>MAX_FILE_BYTES)throw new AppError('restoreTooBig');
+ let text;
+ try{text=await file.text();}catch{throw new AppError('backupReadFailed');}
+ return parseJson(text);
 }
 
 export function minimapRect(pattern,view,cw,ch,width,height){
