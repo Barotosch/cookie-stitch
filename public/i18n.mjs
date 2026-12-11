@@ -153,7 +153,7 @@ const messages={
  allDone: ["All stitches are done!", "Alle Stiche sind erledigt!"],
  backupDownloadRequested: ["Download started. Check your downloads for the backup file.", "Download angefordert. Schau in deinen Downloads nach der Sicherungsdatei."],
  backupDownloadTitle: ["Download backup", "Sicherung herunterladen"],
- backupShareIncomplete: ["Sharing ended. You can also download the backup file.", "Der Teilen-Vorgang wurde beendet. Du kannst die Sicherungsdatei auch herunterladen."],
+ backupShareFailed: ["The backup could not be shared. You can download the file instead.", "Die Sicherung konnte nicht geteilt werden. Du kannst sie als Datei herunterladen."],
  backupExportFailed: ["The backup could not be exported. Please try again.", "Die Sicherung konnte nicht exportiert werden. Bitte versuche es erneut."],
  backupReadFailed: ["The backup file could not be read. In Files, make sure the .json file is downloaded and select it again.", "Die Sicherungsdatei konnte nicht gelesen werden. Lade die .json-Datei in der Dateien-App herunter und wähle sie erneut aus."],
  backupNeedsProjectList: ["This backup is for another project. Use My projects → Import backup.", "Diese Sicherung gehört zu einem anderen Projekt. Wähle Meine Projekte → Sicherung importieren."],

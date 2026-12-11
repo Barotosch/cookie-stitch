@@ -222,22 +222,33 @@ test('the iPad backup button shares a complete JSON file',async()=>{
  assert.deepEqual(downloads,[]);
 });
 
-test('a failed or canceled share only downloads the same backup on a fresh tap',async()=>{
- for(const name of ['NotAllowedError','AbortError']){
-  let shared;
-  const {nodes,downloads}=setupBackupExport({
-   userAgent:'iPad',canShare:()=>true,
-   async share({files}){[shared]=files;throw new DOMException('Sharing ended',name);}
-  });
-  await nodes.get('emergencyBackup').onclick();
-  assert.equal(nodes.get('backupDownloadDialog').open,true);
-  assert.deepEqual(downloads,[]);
-  nodes.get('downloadBackupFile').onclick();
-  const [file]=downloads;
-  assert.equal(file.name,shared.name);
-  assert.equal(file.blob.type,'application/octet-stream');
-  assert.equal(await file.blob.text(),await shared.text());
- }
+test('canceling an iPad share returns to the project without a prompt or download',async()=>{
+ let shareAttempts=0;
+ const {nodes,downloads}=setupBackupExport({
+  userAgent:'iPad',canShare:()=>true,
+  async share(){shareAttempts++;throw new DOMException('Sharing canceled','AbortError');}
+ });
+ await nodes.get('backupButton').onclick();
+ assert.equal(shareAttempts,1);
+ assert.equal(nodes.get('backupDownloadDialog').open,false);
+ assert.equal(nodes.get('toast').hidden,true);
+ assert.deepEqual(downloads,[]);
+});
+
+test('a failed share only downloads the same backup on a fresh tap',async()=>{
+ let shared;
+ const {nodes,downloads}=setupBackupExport({
+  userAgent:'iPad',canShare:()=>true,
+  async share({files}){[shared]=files;throw new DOMException('Sharing failed','NotAllowedError');}
+ });
+ await nodes.get('emergencyBackup').onclick();
+ assert.equal(nodes.get('backupDownloadDialog').open,true);
+ assert.deepEqual(downloads,[]);
+ nodes.get('downloadBackupFile').onclick();
+ const [file]=downloads;
+ assert.equal(file.name,shared.name);
+ assert.equal(file.blob.type,'application/octet-stream');
+ assert.equal(await file.blob.text(),await shared.text());
 });
 
 test('a browser without file sharing downloads a JSON backup directly',async()=>{

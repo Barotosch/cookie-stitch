@@ -1,12 +1,12 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.8';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.8';
-import {Progress,supplementProgress} from './progress.mjs?v=0.4.8';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.8';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.4.8';
-import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.4.8';
-import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.8';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.8';
-import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.4.8';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.9';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.9';
+import {Progress,supplementProgress} from './progress.mjs?v=0.4.9';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.9';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.4.9';
+import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.4.9';
+import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.9';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.9';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.4.9';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
@@ -325,6 +325,7 @@ async function saveProjectBackup(backup,prefix='cookie-stitch-project'){
  }
  try{await navigator.share(data);}
  catch(error){
+  if(error.name==='AbortError')return;
   recordDiagnostic('backup-share-incomplete',{error:diagnosticError(error)});
   // Sharing consumes the tap. The fallback needs its own user gesture.
   backupForDownload=file;
