@@ -1,6 +1,6 @@
-const CACHE='cookie-stitch-local-0.4.9';
+const CACHE='cookie-stitch-local-0.5.1';
 const CACHE_PREFIX='cookie-stitch-local-',VERSION=CACHE.slice(CACHE_PREFIX.length);
-const ASSETS=['./','index.html','style.css?v=0.4.9','i18n.mjs?v=0.4.9','app.mjs?v=0.4.9','progress.mjs?v=0.4.9','project-store.mjs?v=0.4.9','achievements.mjs?v=0.4.9','celebrations.mjs?v=0.4.9','local-project.mjs?v=0.4.9','local-boot.mjs?v=0.4.9','diagnostics.mjs?v=0.4.9','pdf-import.mjs?v=0.4.9','skein-calculator.mjs?v=0.4.9','pdf-engine.mjs?v=0.4.9','pdf-worker.mjs?v=0.4.9','jbig2_nowasm_fallback.js','cookie-icon-32.png','cookie-icon-180.png','cookie-icon-192.png','cookie-icon-512.png','cookie-icon-maskable.png','manifest.webmanifest'];
+const ASSETS=['./','index.html','style.css?v=0.5.1','i18n.mjs?v=0.5.1','app.mjs?v=0.5.1','stitch-input.mjs?v=0.5.1','progress.mjs?v=0.5.1','compact-progress.mjs?v=0.5.1','project-store.mjs?v=0.5.1','achievements.mjs?v=0.5.1','celebrations.mjs?v=0.5.1','local-project.mjs?v=0.5.1','local-boot.mjs?v=0.5.1','diagnostics.mjs?v=0.5.1','pdf-import.mjs?v=0.5.1','skein-calculator.mjs?v=0.5.1','pdf-engine.mjs?v=0.5.1','pdf-worker.mjs?v=0.5.1','jbig2_nowasm_fallback.js','cookie-icon-32.png','cookie-icon-180.png','cookie-icon-192.png','cookie-icon-512.png','cookie-icon-maskable.png','manifest.webmanifest'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(cache=>{
  // Fetch fresh HTML even when the host previously cached the same URL.
  return cache.addAll(ASSETS.map(asset=>new Request(new URL(asset,self.location.href),{cache:'reload'})));

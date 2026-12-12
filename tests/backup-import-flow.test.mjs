@@ -199,3 +199,20 @@ test('an unfinished stitch holds back a corner milestone, while blank fabric doe
  assert.ok(progress.achievements.unlocked.includes('corner-1'));
  assert.ok(!availableRules({...pattern,cells:cells.map((color,i)=>i<2?null:color)}).some(rule=>rule.id==='corner-1'));
 });
+
+test('legacy repairs warn about empty outlines and keep an orphaned v5 recovery available',async()=>{
+ const {projects,importBackup,storage,answerBackup,get}=setup();
+ const pattern={...fixture.pattern,backstitches:[{x1:0,y1:1,x2:2,y2:3,color:0}]};
+ const older={...fixture,version:3,pattern};
+ await projects.put(older);
+ const store=new ProjectStore(storage,pattern),state=new Progress(pattern);
+ state.begin();state.setBackstitch(0,true);state.setStrands(0,2);state.commit();
+ const previous=JSON.stringify(state.backup());
+ storage.setItem(store.recoveryKey,previous);
+ const opening=importBackup(file(older));
+ await answerBackup('restore');
+ await opening;
+ assert.match(get('backupImportSummary').textContent,/will start empty/);
+ assert.equal(storage.getItem(store.recoveryKey),previous);
+ assert.deepEqual(JSON.parse(store.read()).backstitchDone,[]);
+});

@@ -23,7 +23,9 @@ Open **••• → Skein calculator** from a project to see the DMC shopping l
 
 ## Where your work lives
 
-Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Use **Save backup** before clearing browser data or changing devices. On iPad, choose **Save to Files** when the share sheet opens. A full project backup includes the pattern and progress, and can be opened on another device through **My projects → Import backup**. If the project is already on the device, confirm before replacing its saved stitch progress. Exports of the previous local recovery point also contain the pattern.
+Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Use **Save backup** before clearing browser data or changing devices. On iPad, choose **Save to Files** when the share sheet opens. A full project backup includes the pattern and progress, and can be opened on another device through **My projects → Import backup**. If the project is already on the device, confirm before replacing its saved stitch progress. Exports of the previous local recovery point also contain the pattern. Under **Recovery**, you can download either copy directly without opening the share sheet. A save warning also offers a direct download of your current work.
+
+If the saved progress is unreadable, or missing while a recovery copy exists, Cookie Stitch pauses editing and normal exports. Compare the dates and stitch counts of the original project and the previous local copy, or choose an external backup. Confirm only the copy you intend to use. If you cancel, you can reopen the choices under **Recovery**. A local recovery point can disappear with the rest of the browser data. Keep separate backup files.
 
 To remove a project, open **My projects**, select **Delete project** beside its name, and confirm. This removes the local pattern, progress and recovery copy. Exported files are kept. Close any windows running an older app version before deleting a project.
 
@@ -33,17 +35,41 @@ The app in `public/` runs without a build step. Node 22 or newer runs the tests:
 
 ```sh
 npm ci
+npx playwright install webkit
 npm test
 ```
 
-- `public/app.mjs` handles the stitching view and gestures.
+- `public/app.mjs` coordinates the workspace. `public/stitch-input.mjs` limits painting to the visible chart and tracks the selected tool and colour for each stroke.
 - `public/progress.mjs` handles stitch state, undo and backup validation.
+- `public/compact-progress.mjs` prepares a future storage format. Version 0.5.1 caches the module for offline testing. The workspace continues to save progress in localStorage. No migration runs and project exports still use JSON.
 - `public/local-project.mjs` and `public/project-store.mjs` handle project files and local storage.
 - `public/pdf-import.mjs` handles the supported PDF layouts. The bundled PDF.js 6.5.438 legacy browser files and JBIG2 JavaScript fallback are pinned in the release tool and licensed separately in `public/pdf-engine-LICENSE.txt`.
 - `public/i18n.mjs` contains both languages. `public/sw.js` lists the files needed offline.
 - `tests/` exercises the app against synthetic projects.
 
-For the optional CB85 geometry regression, download both chart variants from [Charlotte Badger's original post](https://www.patreon.com/CharlottePatternLab/posts/free-cross-mj-173524621). Set `COOKIE_STITCH_CB85_SINGLE_PDF` to the one-page chart and `COOKIE_STITCH_CB85_TILES_PDF` to the tiled chart before running `npm test`. The test compares the two PDF exports. Keep the downloads outside the repository.
+### Compact progress format
+
+The asynchronous functions `packProgress(pattern, backup)` and `unpackProgress(pattern, bytes)` convert one validated progress record at a time. Pass the same validated, immutable pattern to both. The result of packing is a `Uint8Array`. Keep current and previous records separate. Prepare and verify the bytes before opening a future IndexedDB write transaction.
+
+Revision 1 begins with ASCII `CSP`, a revision byte, and a big-endian unsigned 32-bit metadata length. UTF-8 JSON holds the dimensions, original progress version and normalized metadata, including stable backstitch IDs where present. One byte per cell follows in row order. The last 32 bytes are SHA-256 over the preceding bytes, then the template cell indices (255 for blank fabric), then the UTF-8 JSON array of DMC codes in palette order and sorted unique backstitch IDs. The digest checks accidental damage and chart mismatches. It cannot authenticate the file or identify the installed project instance.
+
+The codec preserves versions 1 through 5, including the distinction between absent and empty backstitch data. It orders cell indices by address and uses the existing view and achievement validation rules. It rejects populated progress fields that contradict a legacy version. For a nearly empty chart the fixed raster can take more space than a sparse JSON list.
+
+### Test groups
+
+| Command | What it checks |
+| --- | --- |
+| `npm test` | The complete synthetic suite including Playwright WebKit. |
+| `npm run test:unit` | Fast Node.js logic, integration, packaging and service worker tests. |
+| `npm run test:browser` | The app served on loopback in isolated WebKit contexts. Covers rendering, touch controls, saving, recovery, file downloads, fresh import and offline reload. |
+| `npm run test:pdf` | Optional local original-file regressions. Missing inputs are reported as skipped. |
+| `npm run test:all` | Both the synthetic suite and the optional PDF group. |
+
+Desktop WebKit exercises the app with synthetic projects. Check multi-touch, the share sheet and offline relaunch on an iPad before relying on device-specific behavior. Playwright is a development dependency and is excluded from the upload.
+
+Set the relevant environment variables to paths outside this repository for original-file checks. The single-document tests accept `COOKIE_STITCH_ARTECY_PDF`, `COOKIE_STITCH_HAED_PDF`, `COOKIE_STITCH_FAT_QUARTER_PDF` and `COOKIE_STITCH_PULVIS_PDF`.
+
+For the optional CB85 geometry regression, download both chart variants from [Charlotte Badger's original post](https://www.patreon.com/CharlottePatternLab/posts/free-cross-mj-173524621). Set `COOKIE_STITCH_CB85_SINGLE_PDF` to the one-page chart and `COOKIE_STITCH_CB85_TILES_PDF` to the tiled chart before running `npm run test:pdf`. The test compares the two PDF exports. Keep the downloads outside the repository.
 
 Serve only `public/` when hosting the app. A production site needs HTTPS for the offline cache and editing locks. The localhost URL above works for local testing.
 

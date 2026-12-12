@@ -1,6 +1,6 @@
-import {AppError} from './i18n.mjs?v=0.4.9';
-import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements,stitchCount} from './achievements.mjs?v=0.4.9';
-import {safeSkeinSettings} from './skein-calculator.mjs?v=0.4.9';
+import {AppError} from './i18n.mjs?v=0.5.1';
+import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements,stitchCount} from './achievements.mjs?v=0.5.1';
+import {safeSkeinSettings} from './skein-calculator.mjs?v=0.5.1';
 // Keep only view settings the workspace can use, including on direct backup restore.
 function safeView(view,colourCount){
  const result={};
@@ -97,12 +97,12 @@ export class Progress {
     }
     return backup;
   }
-  restore(data) {
+  decode(data) {
     if (!data || data.app!=='stichzeit' || ![1,2,3,4,5].includes(data.version) || data.patternId!==this.pattern.id || data.sourceHash!==this.pattern.sourceHash || !Array.isArray(data.planned) || !Array.isArray(data.done)||(data.version>=2&&!Array.isArray(data.parked))||(data.version>=4&&!Array.isArray(data.review))) throw new AppError('invalidProgress');
-    const next=new Uint8Array(this.values.length), seen=new Set();
+    const next=new Uint8Array(this.values.length);
     for (const [list,state] of [[data.planned,1],[data.done,2],[(data.version>=2?data.parked:[]),3],[(data.version>=4?data.review:[]),4]]) {
       if (list.length>this.states.length) throw new AppError('invalidStitchList');
-      for (const i of list) { if (!Number.isInteger(i)||i<0||i>=this.states.length||this.pattern.cells[i]===null||seen.has(i)) throw new AppError('invalidStitch'); seen.add(i); next[i]=state; }
+      for (const i of list) { if (!Number.isInteger(i)||i<0||i>=this.states.length||this.pattern.cells[i]===null||next[i]) throw new AppError('invalidStitch'); next[i]=state; }
     }
     if(data.version===5){
       const {backstitchDone,backstitchStrands}=data;
@@ -122,21 +122,30 @@ export class Progress {
     }
     const incoming=data.version>=3?validateAchievements(data.achievements):emptyAchievements();
     if(incoming.seenColors.some(i=>i>=this.pattern.palette.length))throw new AppError('invalidSeenColor');
+    return {next,incoming,view:safeView(data.view,this.pattern.palette.length)};
+  }
+  restore(data,{initial=false}={}) {
+    const {next,incoming,view}=this.decode(data);
     const achievements=mergeAchievements(this.achievements,incoming);
     this.cancel();
     // Earlier backups contain no decision about the project's backstitches.
     if(data.version<5)next.set(this.values.subarray(this.states.length),this.states.length);
-    this.begin();
-    for(let i=0;i<next.length;i++)this.write(i,next[i]);
-    this.commit();
+    if(initial){
+      this.values.set(next);
+      this.undoStack.length=this.redoStack.length=0;
+    }else{
+      this.begin();
+      for(let i=0;i<next.length;i++)this.write(i,next[i]);
+      this.commit();
+    }
     this.achievements=achievements;updateAchievements(this);
-    return safeView(data.view,this.pattern.palette.length);
+    return view;
   }
 }
 
 // Supplement only genuinely open cells. Existing completed, planned and parked work wins.
 export function supplementProgress(pattern,current,incoming){
- const existing=new Progress(pattern);existing.restore(current);const source=new Progress(pattern);source.restore(incoming);
+ const existing=new Progress(pattern);existing.restore(current,{initial:true});const source=new Progress(pattern);source.restore(incoming,{initial:true});
  const next=existing.backup(current.view);const occupied=new Set([...next.done,...next.planned,...next.parked]);
  for(const i of source.backup().done)if(!occupied.has(i)){next.done.push(i);occupied.add(i);}
  next.review=[...new Set([...next.review,...source.backup().review])].filter(i=>!occupied.has(i));

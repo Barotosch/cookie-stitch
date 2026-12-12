@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#fbf6ed"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cookie Stitch">
 <meta name="description" content="Find colours, park threads and keep going one stitch at a time." data-i18n-content="metaDescription">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="cookie-icon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="cookie-icon-180.png" sizes="180x180">
-<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.4.9">
+<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.5.1">
 </head>
 <body>
 <section id="importPanel" class="local-import" aria-labelledby="welcomeTitle">
@@ -13,7 +13,7 @@
   <img class="welcome-logo" src="cookie-icon-192.png" width="112" height="112" alt="">
   <h1 id="welcomeTitle">Cookie Stitch</h1>
   <p class="welcome-tagline">ONE LITTLE STITCH AT A TIME</p>
-  <span class="welcome-version">Version 0.4.9</span>
+  <span class="welcome-version">Version 0.5.1</span>
   <div id="welcomeProject" class="welcome-project" hidden>
    <div class="eyebrow" data-i18n="welcomeProjectLabel">YOUR PROJECT</div><h2 id="welcomeProjectTitle"></h2>
    <div class="welcome-progress-track"><div id="welcomeProgressFill"></div></div>
@@ -64,6 +64,7 @@
   <div class="tools-row"><div class="mode-tools" role="group" aria-label="Tool" data-i18n-aria-label="tool"><button data-mode="pan" class="active" aria-pressed="true"><span>✥</span><span data-i18n="pan">Move</span></button><button data-mode="park" aria-pressed="false"><span>⚑</span><span data-i18n="park">Park thread</span></button><button data-mode="done" aria-pressed="false"><span>✓</span><span data-i18n="done">Mark done</span></button><button data-mode="erase" aria-pressed="false"><span>⌫</span><span data-i18n="erase">Correct</span></button><button data-mode="backstitch" aria-pressed="false" hidden><span aria-hidden="true">╱</span><span data-i18n="backstitch">Backstitch</span></button></div><div class="history-tools"><button class="icon-button" id="undo" aria-label="Undo" data-i18n-aria-label="undo" title="Undo (⌘Z)" data-i18n-title="undoTitle" disabled>↶</button><button class="icon-button" id="redo" aria-label="Redo" data-i18n-aria-label="redo" title="Redo (⌘⇧Z)" data-i18n-title="redoTitle" disabled>↷</button></div></div>
   <div class="chart-wrap" id="chartWrap"><canvas id="chart" tabindex="0" aria-label="Interactive stitch pattern. In Move mode, tap a stitch to pick its colour. Use Park thread to park a thread or Mark done to mark finished stitches." data-i18n-aria-label="chartAria"></canvas><div id="loading" class="loading"><span class="loading-spinner"></span><span data-i18n="preparing">Preparing your pattern …</span></div>
    <button id="focusCollection" class="focus-collection" aria-label="Open your cookie collection" data-i18n-aria-label="collectionOpen" title="Your cookie collection" data-i18n-title="collection" hidden><span aria-hidden="true">🍪</span></button>
+   <button id="resolveProgress" class="review-next" data-i18n="checkProgress" hidden>Check progress</button>
    <button id="reviewNext" class="review-next" hidden></button>
    <button id="focusToggle" class="focus-toggle" aria-pressed="false" title="Hide controls (F)" data-i18n-title="focusHide"><span aria-hidden="true">⤢</span><span id="focusLabel" data-i18n="focus">Focus</span></button>
    <div class="focus-tools" id="focusTools">
@@ -167,7 +168,20 @@
   <button class="primary-button" value="restore" data-i18n="restore">Restore</button>
  </form>
 </dialog>
-<dialog id="restoreDialog"><h2 data-i18n="restoreTitle">Restore backup?</h2><p id="restoreSummary"></p><p data-i18n="restoreWarning">This replaces your current progress. You can undo the restore afterwards.</p><div class="dialog-actions"><button class="subtle-button" id="cancelRestore" data-i18n="cancel">Cancel</button><button class="primary-button" id="confirmRestore" data-i18n="restore">Restore</button></div></dialog>
+<dialog id="recoveryDialog" aria-labelledby="recoveryHeading">
+ <h2 id="recoveryHeading" data-i18n="unreadableProgress">Could not read saved progress</h2>
+ <p data-i18n="recoveryHelp">Editing is paused. Choose a copy to review before restoring it.</p>
+ <p id="previousSummary"></p>
+ <button class="subtle-button" id="usePrevious" data-i18n="usePrevious">Review local copy</button>
+ <p id="originalSummary"></p>
+ <button class="subtle-button" id="useOriginal" data-i18n="useOriginal">Review initial project</button>
+ <p id="recoveryError" role="alert"></p>
+ <div class="dialog-actions">
+  <form method="dialog"><button class="subtle-button" data-i18n="cancel">Cancel</button></form>
+  <button class="primary-button" id="useExternal" data-i18n="restoreProgress">Restore progress …</button>
+ </div>
+</dialog>
+<dialog id="restoreDialog"><h2 data-i18n="restoreTitle">Restore backup?</h2><p id="restoreSummary"></p><p id="restoreWarning" data-i18n="restoreWarning">This replaces your current progress. You can undo the restore afterwards.</p><p role="alert" id="restoreError"></p><div class="dialog-actions"><button class="subtle-button" id="cancelRestore" data-i18n="cancel">Cancel</button><button class="primary-button" id="confirmRestore" data-i18n="restore">Restore</button></div></dialog>
 <dialog id="supplementDialog" aria-labelledby="supplementTitle" aria-describedby="supplementSummary">
  <h2 id="supplementTitle" data-i18n="supplementTitle">Add prepared progress?</h2>
  <p id="supplementSummary"></p>
@@ -183,8 +197,11 @@
  <button id="supplementProgress" data-i18n="supplement" hidden>Add prepared progress …</button>
  <details id="projectRecovery" class="project-recovery">
   <summary data-i18n="projectRecovery">Recovery</summary>
+  <button id="compareRecovery" hidden data-i18n="compareRecovery">Review available copies …</button>
+  <button id="directBackup" data-i18n="backupDownloadTitle">Download backup</button>
   <button id="restoreButton" data-i18n="restoreProgress">Restore progress …</button>
   <button id="recoveryBackup" data-i18n="exportRecovery">Export previous local progress …</button>
+  <button id="directRecovery" data-i18n="downloadRecovery">Download previous local copy</button>
  </details>
  <button id="workspaceDiagnostics" data-i18n="exportDiagnostics">Export diagnostics</button>
  <label class="project-language"><span data-i18n="language">Language / Sprache</span>
@@ -192,8 +209,8 @@
  </label>
 </div>
 <input type="file" id="restoreInput" hidden>
-<div id="storageWarning" role="alert" hidden><span data-i18n="saveWarning">Your latest changes could not be saved. Back them up to a file now.</span> <button id="emergencyBackup" data-i18n="saveNow">Back up now</button></div>
+<div id="storageWarning" role="alert" hidden><span data-i18n="saveWarning">Your latest changes could not be saved. Back them up to a file now.</span> <button id="emergencyBackup" data-i18n="saveNow">Back up now</button> <button id="emergencyDownload" data-i18n="backupDownloadTitle">Download backup</button></div>
 <button id="achievementNotice" class="achievement-notice" role="status" hidden></button>
 <div id="toast" role="status" class="toast" hidden></div>
-<script type="module" src="app.mjs?v=0.4.9"></script>
+<script type="module" src="app.mjs?v=0.5.1"></script>
 </body></html>

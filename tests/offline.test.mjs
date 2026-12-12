@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {PUBLIC_FILES} from '../package-tools.mjs';
 const source=readFileSync(new URL('../public/sw.js',import.meta.url),'utf8');
 const version=source.match(/const CACHE='cookie-stitch-local-([^']+)'/)[1];
-const previousVersion='0.4.8';
+const previousVersion='0.5.0';
 function worker(fetch){
  const shell={name:'offline-shell'},timers=[];
  const context=vm.createContext({self:{addEventListener(){}},fetch,AbortController,Response,caches:{open:async()=>({match:async()=>shell})},setTimeout(fn){timers.push(fn);return 1;},clearTimeout(){}});
@@ -18,7 +19,10 @@ test('the new worker activates only after its complete offline shell is cached',
   URL,Request,
   caches:{open:async()=>({addAll:async requests=>{
    assert.ok(requests.every(request=>request.cache==='reload'));
-   assert.ok(requests.some(request=>request.url==='https://example.test/skein-calculator.mjs?v='+version));
+   const expected=PUBLIC_FILES.filter(file=>file!=='_headers'&&!file.endsWith('.txt')&&file!=='sw.js')
+    .map(file=>file.endsWith('.mjs')||file.endsWith('.css')?file+'?v='+version:file);
+   const actual=Array.from(requests,r=>r.url.slice('https://example.test/'.length));
+   assert.deepEqual(actual.sort(),['',...expected].sort());
    calls.push('cache');
   }})}
  });
@@ -29,20 +33,21 @@ test('the new worker activates only after its complete offline shell is cached',
  assert.deepEqual(calls,['cache','activate']);
 });
 test('an already open tab can load an explicitly versioned module from its previous cache',async()=>{
+ assert.notEqual(version,previousVersion);
  const listeners=new Map(),deleted=[],requests=[];
  const previousImport={name:'previous-module'};
  const context=vm.createContext({
   self:{addEventListener:(name,fn)=>listeners.set(name,fn),location:{origin:'https://example.test'},clients:{claim(){}}},
   URL,
   fetch(){assert.fail('A cached module should be served offline');},
-  caches:{keys:async()=>['cookie-stitch-local-0.4.7','cookie-stitch-local-'+previousVersion,'cookie-stitch-local-'+version],
+  caches:{keys:async()=>['cookie-stitch-local-0.4.9','cookie-stitch-local-'+previousVersion,'cookie-stitch-local-'+version],
    delete:async key=>deleted.push(key),match:async(request,{cacheName})=>{requests.push([request.url,cacheName]);return previousImport;}}
  });
  vm.runInContext(source,context);
  let activation,response;
  listeners.get('activate')({waitUntil(task){activation=task;}});
  await activation;
- assert.deepEqual(deleted,['cookie-stitch-local-0.4.7']);
+ assert.deepEqual(deleted,['cookie-stitch-local-0.4.9']);
  const url='https://example.test/pdf-import.mjs?v='+previousVersion;
  listeners.get('fetch')({request:{url,method:'GET',mode:'cors'},respondWith(task){response=task;}});
  assert.equal(await response,previousImport);

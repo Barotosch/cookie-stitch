@@ -41,3 +41,54 @@ test('quota failure preserves stored stitches; confirmed repair retains recovery
  storage.setItem=set;map.set(store.key,'corrupt');store.read();assert.throws(()=>store.save(p.backup()));
  store.save(JSON.parse(recovery),{replaceCorrupt:true});assert.equal(JSON.stringify(store.recovery()),recovery);assert.deepEqual(JSON.parse(store.read()).done,[0]);
 });
+
+test('reading an orphaned recovery never seeds current progress or overwrites the fallback',()=>{
+ const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
+ const initial=p.backup();
+ p.states[0]=2;
+ for(const raw of [JSON.stringify(p.backup()),'broken','']){
+  map.set(store.recoveryKey,raw);
+  assert.throws(()=>store.load(initial),{code:'missingProgress'});
+  assert.throws(()=>store.save(initial),{code:'missingProgress'});
+  assert.equal(map.has(store.key),false);
+  assert.equal(map.get(store.recoveryKey),raw);
+ }
+});
+
+test('changing a colour or earning a navigation milestone preserves pre-restore work',()=>{
+ const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
+ p.states[0]=2;
+ store.save(p.backup());
+ p.states[0]=0;
+ store.save(p.backup());
+ const previous=map.get(store.recoveryKey);
+ p.achievements.seenColors=[0];
+ p.achievements.unlocked=['palette-all'];
+ p.achievements.discovered=true;
+ store.save(p.backup({color:0,size:36}));
+ assert.equal(map.get(store.recoveryKey),previous);
+ assert.deepEqual(store.recovery().done,[0]);
+ assert.deepEqual(JSON.parse(store.read()).achievements.seenColors,[0]);
+});
+
+test('a failed primary write rolls back the recovery rotation, including on first edit',()=>{
+ for(const prior of [true,false]){
+  const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
+  storage.removeItem=k=>map.delete(k);
+  if(prior)store.save(p.backup());
+  p.states[0]=2;
+  store.save(p.backup());
+  const before=new Map(map);
+  const write=storage.setItem;
+  storage.setItem=(k,v)=>{
+   if(k===store.key)throw new DOMException('quota','QuotaExceededError');
+   write(k,v);
+  };
+  p.states[1]=2;
+  assert.throws(()=>store.save(p.backup()),{name:'QuotaExceededError'});
+  assert.deepEqual(map,before);
+  storage.setItem=write;
+  store.save(p.backup());
+  assert.deepEqual(store.recovery().done,[0]);
+ }
+});

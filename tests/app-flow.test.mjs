@@ -1,3 +1,4 @@
+import {visibleCell,paintStroke} from '../public/stitch-input.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -16,12 +17,12 @@ const pattern={id:'ui-test',sourceHash:'a'.repeat(64),width:2,height:2,cells:[0,
 function setup(overrides={}){
  const nodes=new Map(),events=new Map(),values=new Map();
  function node(){return {style:{setProperty(){}},dataset:{},hidden:true,disabled:true,textContent:'',open:false,firstChild:{},firstElementChild:{style:{}},classList:{add(){},remove(){},toggle(){}},events:{},addEventListener(name,fn){this.events[name]=fn;},setPointerCapture(){},setAttribute(){},removeAttribute(){},append(){},replaceChildren(){},scrollIntoView(){},focus(){},getContext(){return {setTransform(){}};},getBoundingClientRect(){return {width:800,height:600,left:0,top:0};},querySelector(){return node();},querySelectorAll(){return [];},showModal(){this.open=true;},close(){this.open=false;}};}
- nodes.set('projectLanguage',node());
- for(const match of source.matchAll(/\$\('([^']+)'\)/g)){if(!match[1].includes(' '))nodes.set(match[1],node());}
+ const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+ for(const [,id] of html.matchAll(/\bid="([^"]+)"/g))nodes.set(id,node());
  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
- const context=vm.createContext({...i18n,diagnosticError,fileTimestamp,recordDiagnostic(){},progressInventory(){return {};},celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}armAudio(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,exportProject,minimapRect,validateProject,sameBackupTemplate,readBackupFile,calculateSkeins,defaultSkeinSettings,fabricCounts,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
+ const context=vm.createContext({...i18n,visibleCell,paintStroke,diagnosticError,fileTimestamp,recordDiagnostic(){},progressInventory(){return {};},celebrationFor,drawMilestoneCookie,MilestoneCelebration:class{show(){return false;}dismiss(){}},Progress,supplementProgress,availableRules,updateAchievements,ProjectStore,StorageConflict,exportProject,minimapRect,validateProject,sameBackupTemplate,readBackupFile,calculateSkeins,defaultSkeinSettings,fabricCounts,structuredClone,Intl,console,localStorage:storage,document:{getElementById:id=>nodes.get(id)||null,querySelector:()=>node(),querySelectorAll:()=>[],createElement:()=>node(),createDocumentFragment:()=>node(),addEventListener(){},documentElement:node(),body:node()},window:{addEventListener:(name,fn)=>events.set(name,fn),devicePixelRatio:1},ResizeObserver:class{observe(){}},requestAnimationFrame:()=>1,setTimeout:()=>1,clearTimeout(){},loadLocalProject:async()=>null,isProjectInstalled:async()=>true,openProjectList(){},prepareOffline(){},...overrides});
  vm.runInContext(source,context);
- vm.runInContext(`pattern=${JSON.stringify(pattern)};progress=new Progress(pattern);counts=progress.counts();`,context);
+ vm.runInContext(`cw=800;ch=600;pattern=${JSON.stringify(pattern)};progress=new Progress(pattern);counts=progress.counts();`,context);
  return {context,nodes,events,storage};
 }
 test('palette buttons call the achievement integration with the viewed colour',()=>{
@@ -152,9 +153,9 @@ test('restore writes merged earned achievements immediately and remains undoable
 
 test('paint celebrates only after committing; the next touch dismisses it; undo/redo never replay it',()=>{
  const shown=[],dismissals=[];
- class Presentation{show(fresh,point){shown.push({fresh,point});return true;}dismiss(){dismissals.push(1);}armAudio(){}}
+ class Presentation{show(fresh,point){shown.push({fresh,point});return true;}dismiss(){dismissals.push(1);}}
  const {context,nodes}=setup({MilestoneCelebration:Presentation});
- vm.runInContext(`pattern={id:'threshold',sourceHash:'a'.repeat(64),width:20,height:20,cells:Array(400).fill(0),palette:[{count:400,hex:'#123456'}]};progress=new Progress(pattern);progress.states.fill(2,1,100);updateAchievements(progress);bind();setMode('done');`,context);
+ vm.runInContext(`cw=800;ch=600;pattern={id:'threshold',sourceHash:'a'.repeat(64),width:20,height:20,cells:Array(400).fill(0),palette:[{count:400,hex:'#123456'}]};progress=new Progress(pattern);progress.states.fill(2,1,100);updateAchievements(progress);bind();setMode('done');`,context);
  const event={button:0,pointerId:1,clientX:49,clientY:56,preventDefault(){}};
  const chart=nodes.get('chart');chart.events.pointerdown(event);assert.equal(shown.length,0);chart.events.pointercancel(event);assert.equal(shown.length,0);
  assert.equal(vm.runInContext('progress.counts().totalDone',context),99);
@@ -222,17 +223,21 @@ test('the iPad backup button shares a complete JSON file',async()=>{
  assert.deepEqual(downloads,[]);
 });
 
-test('canceling an iPad share returns to the project without a prompt or download',async()=>{
- let shareAttempts=0;
+test('iPad share cancellation stays quiet and still permits explicit emergency download',async()=>{
+ let shareAttempts=0,shared;
  const {nodes,downloads}=setupBackupExport({
   userAgent:'iPad',canShare:()=>true,
-  async share(){shareAttempts++;throw new DOMException('Sharing canceled','AbortError');}
+  async share({files}){[shared]=files;shareAttempts++;throw new DOMException('Sharing canceled','AbortError');}
  });
  await nodes.get('backupButton').onclick();
  assert.equal(shareAttempts,1);
  assert.equal(nodes.get('backupDownloadDialog').open,false);
  assert.equal(nodes.get('toast').hidden,true);
  assert.deepEqual(downloads,[]);
+ await nodes.get('emergencyDownload').onclick();
+ assert.equal(shareAttempts,1);
+ const work=async file=>{const {savedAt,...data}=validateProject(await readBackupFile(file)).progress;return data;};
+ assert.deepEqual(await work(downloads[0].blob),await work(shared));
 });
 
 test('a failed share only downloads the same backup on a fresh tap',async()=>{
@@ -400,4 +405,46 @@ test('returning to a cached workspace cannot repair progress on a replaced proje
  vm.runInContext('restoredBackup=new Progress(pattern).backup();',context);
  nodes.get('confirmRestore').onclick();
  assert.equal(storage.getItem(key),newState);
+});
+
+test('fitting, minimap and palette changes cannot redirect an active stroke',()=>{
+ const {context,nodes}=setup({fixturePattern:fixture.pattern});
+ vm.runInContext("pattern=fixturePattern; progress=new Progress(pattern);progress.states[2]=2;view={x:215,y:40,size:22};bind();setMode('done');",context);
+ const events=nodes.get('chart').events;
+ const start={pointerId:1,button:0,clientX:226,clientY:73,preventDefault(){}};
+ events.pointerdown(start);
+ nodes.get('fit').onclick();
+ nodes.get('minimap').events.pointerdown({...start,pointerId:2,clientX:770});
+ vm.runInContext('chooseColor(1)',context);
+ events.pointermove({...start,clientX:227});
+ events.pointerup({...start,clientX:227});
+ assert.deepEqual(vm.runInContext('progress.backup().done',context),[2,12]);
+ assert.equal(vm.runInContext('mode',context),'done');
+ assert.equal(vm.runInContext('selected',context),0);
+ assert.equal(vm.runInContext('view.x',context),215);
+});
+
+test('pinching after starting a stroke and releasing a park on a different cell leave no mark',()=>{
+ const {context,nodes}=setup();
+ vm.runInContext("bind();setMode('done');",context);
+ const e=nodes.get('chart').events;
+ const a={pointerId:1,button:0,clientX:49,clientY:56,preventDefault(){}}, b={...a,pointerId:2,clientY:78};
+ e.pointerdown(a);e.pointerdown(b);e.pointermove({...b,clientY:95});e.pointerup(b);e.pointerup(a);
+ assert.equal(vm.runInContext("progress.counts().totalDone",context),0);
+ assert.equal(vm.runInContext("progress.undoStack.length",context),0);
+ vm.runInContext("view={x:38,y:45,size:22};setMode('park');",context);
+ e.pointerdown(a);e.pointerup({...a,clientY:78});
+ assert.equal(vm.runInContext('progress.counts().totalParked',context),0);
+});
+
+test('the release position completes a stroke even when the last move was coalesced',()=>{
+ const {context,nodes}=setup();
+ vm.runInContext("bind();setMode('done');",context);
+ const e=nodes.get('chart').events;
+ const start={pointerId:1,button:0,clientX:49,clientY:56,preventDefault(){}};
+ e.pointerdown(start);e.pointerup({...start,clientY:78});
+ assert.deepEqual(vm.runInContext('progress.backup().done',context),[0,2]);
+ vm.runInContext("setMode('erase')",context);
+ e.pointerdown(start);e.pointercancel({...start,clientY:78});
+ assert.deepEqual(vm.runInContext('progress.backup().done',context),[0,2]);
 });

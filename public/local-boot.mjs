@@ -1,10 +1,10 @@
-import {LocalProjects,validateProject,sameBackupTemplate,readBackupFile,MAX_FILE_BYTES} from './local-project.mjs?v=0.4.9';
-import {Progress} from './progress.mjs?v=0.4.9';
-import {availableRules} from './achievements.mjs?v=0.4.9';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.9';
+import {LocalProjects,validateProject,sameBackupTemplate,readBackupFile,MAX_FILE_BYTES} from './local-project.mjs?v=0.5.1';
+import {Progress} from './progress.mjs?v=0.5.1';
+import {availableRules} from './achievements.mjs?v=0.5.1';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.1';
 
-import {AppError,errorText,fmt,language,t} from './i18n.mjs?v=0.4.9';
-import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.4.9';
+import {AppError,errorText,fmt,language,t} from './i18n.mjs?v=0.5.1';
+import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.5.1';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
@@ -28,7 +28,7 @@ function image(data){
   img.src=data;
  });
 }
-async function confirmBackup(pkg,savedAt){
+async function confirmBackup(pkg,savedAt,repair){
  const dialog=$('backupImportDialog'),{pattern,progress}=pkg;
  const validDate=typeof savedAt==='string'&&Number.isFinite(Date.parse(savedAt));
  $('backupImportSummary').textContent=t('replaceBackupSummary',{
@@ -36,7 +36,7 @@ async function confirmBackup(pkg,savedAt){
   done:fmt(progress.done.length),parked:fmt(progress.parked.length)
  });
  if(pattern.backstitches)$('backupImportSummary').textContent+=' '+(progress.version===5?
-  t('backstitchBackupCount',{done:fmt(progress.backstitchDone.length)}):t('legacyBackstitchRestore'));
+  t('backstitchBackupCount',{done:fmt(progress.backstitchDone.length)}):t(repair?'legacyBackstitchRepair':'legacyBackstitchRestore'));
  dialog.returnValue='';
  dialog.showModal();
  await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
@@ -65,15 +65,19 @@ export async function importProjectFile(file,prepareSwitch,workspace){
   if(existing&&!sameBackupTemplate(existing,pkg))throw new AppError('projectMismatch');
  }
  if(workspace?.id===pattern.id){
-  if(!await confirmBackup(pkg,incoming.progress.savedAt))return;
+  if(!await confirmBackup(pkg,incoming.progress.savedAt,workspace.repair))return;
   if(!existing||installed.instance!==workspace.instance)throw new AppError('projectDeleteChanged');
   workspace.apply(pkg.progress);
   $('projectsDialog').close();
   return;
  }
  const store=new ProjectStore(localStorage,pattern,{requireLock:true});
- const replace=Boolean(installed||store.expectedRaw!==null);
- if(replace&&!await confirmBackup(pkg,incoming.progress.savedAt))return;
+ const replace=Boolean(installed||store.expectedRaw!==null||store.hasRecovery());
+ let corrupt=store.expectedRaw===null&&store.hasRecovery();
+ if(store.expectedRaw!==null){
+  try{store.validate(JSON.parse(store.expectedRaw));}catch{corrupt=true;}
+ }
+ if(replace&&!await confirmBackup(pkg,incoming.progress.savedAt,corrupt))return;
  prepareSwitch?.();
  try{
   if(!await store.acquireWriteLock())throw new AppError('lockedElsewhere');
@@ -86,18 +90,17 @@ export async function importProjectFile(file,prepareSwitch,workspace){
    // Save the existing project's progress independently of selecting it in the library.
    const progress=new Progress(pattern);
    let previousView;
-   let corrupt=false;
-   try{
-    if(store.expectedRaw!==null)previousView=progress.restore(JSON.parse(store.expectedRaw));
-    else if(existing)previousView=progress.restore(existing.progress);
-   }catch{corrupt=true;}
-   const view=progress.restore(pkg.progress);
+   if(!corrupt){
+    if(store.expectedRaw!==null)previousView=progress.restore(JSON.parse(store.expectedRaw),{initial:true});
+    else if(existing)previousView=progress.restore(existing.progress,{initial:true});
+   }
+   const view=progress.restore(pkg.progress,{initial:true});
    if(!view.skein&&previousView?.skein)view.skein=previousView.skein;
    const installTemplate=!existing;
    if(installTemplate){
     await projects.put(pkg,{newOnly:!installed,repairInstance:installed&&(installed.instance??null),activate:false});
    }
-   try{if(!installTemplate||store.expectedRaw!==null)store.save({...progress.backup(view),localProject:true},{replaceCorrupt:corrupt});}
+   try{if(!installTemplate||store.expectedRaw!==null||corrupt)store.save({...progress.backup(view),localProject:true},{replaceCorrupt:corrupt});}
    catch(error){if(installTemplate)throw new AppError('backupTemplateRecovered');throw error;}
    try{await projects.activate(pattern.id);}
    catch{throw new AppError('backupSavedSelectProject');}
@@ -111,7 +114,7 @@ async function importPdfFile(file){
  const status=$('projectListStatus'),previous=status.textContent;
  status.textContent=t('readingPdf');
  try{
-  const {readChartPdf}=await import('./pdf-import.mjs?v=0.4.9');
+  const {readChartPdf}=await import('./pdf-import.mjs?v=0.5.1');
   const pkg=await readChartPdf(file);
   const installed=await projects.get(pkg.pattern.id);
   if(installed){
@@ -124,7 +127,7 @@ async function importPdfFile(file){
   const store=new ProjectStore(localStorage,pkg.pattern,{requireLock:true});
   try{
    if(!await store.acquireWriteLock())throw new AppError('lockedElsewhere');
-   if(store.read()!==null)throw new AppError('pdfAlreadyOpen');
+   if(store.read()!==null||store.hasRecovery())throw new AppError('pdfAlreadyOpen');
    beforeLeave?.();
    await projects.put(pkg,{newOnly:true,duplicateError:'pdfAlreadyOpen'});
   }finally{store.releaseWriteLock();}
@@ -152,10 +155,9 @@ async function changeProject(action){
 function progressSummary(pkg){
  try{
   const store=new ProjectStore(localStorage,pkg.pattern);
-  const raw=store.read();
-  const backup=raw===null?pkg.progress:JSON.parse(raw);
+  const backup=store.load(pkg.progress);
   const state=new Progress(pkg.pattern);
-  state.restore(backup);
+  state.restore(backup,{initial:true});
   let stitches=t(pkg.pattern.backstitches?'crossProgressCount':'progressCount',{done:fmt(backup.done.length),total:fmt(state.totalStitches)});
   if(state.segments.length)stitches+=' · '+t('backstitchProgress',{done:fmt(backup.backstitchDone?.length??0),total:fmt(state.segments.length)});
   const {discovered,unlocked}=state.achievements;

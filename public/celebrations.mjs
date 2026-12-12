@@ -1,18 +1,17 @@
-import {t,fmt} from './i18n.mjs?v=0.4.9';
+import {t,fmt} from './i18n.mjs?v=0.5.1';
 // Presentation only: callers supply newly earned rules after a committed own action.
 export const MILESTONES=Object.freeze({
- 'percent-25':{piece:.25,kicker:'milestone1Kicker',message:'milestone1Message',pulse:'#d5a044',waves:1,notes:[659.25,987.77]},
- 'percent-50':{piece:.5,kicker:'milestone2Kicker',message:'milestone2Message',pulse:'#d5a044',waves:2,notes:[659.25,830.61,987.77]},
- 'percent-75':{piece:.75,kicker:'milestone3Kicker',message:'milestone3Message',pulse:'#d5a044',waves:3,notes:[659.25,830.61,1174.66]},
- 'percent-100':{piece:1,kicker:'milestone4Kicker',message:'milestone4Message',pulse:'#e0b054',waves:2,notes:[523.25,659.25,783.99,1046.5],complete:true},
- 'colour-1':{piece:1,kicker:'milestone5Kicker',message:'milestone5Message',pulse:'#628b6b',waves:1,notes:[587.33,880]},
- 'stitches-100000':{piece:1,kicker:'milestone6Kicker',message:'milestone6Message',pulse:'#d5a044',waves:2,notes:[523.25,659.25,1046.5]},
- 'stitches-66666':{piece:1,kicker:'milestone7Kicker',message:'milestone7Message',pulse:'#b83232',waves:1,notes:[110,164.81,220],metal:true}
+ 'percent-25':{piece:.25,kicker:'milestone1Kicker',message:'milestone1Message',pulse:'#d5a044',waves:1},
+ 'percent-50':{piece:.5,kicker:'milestone2Kicker',message:'milestone2Message',pulse:'#d5a044',waves:2},
+ 'percent-75':{piece:.75,kicker:'milestone3Kicker',message:'milestone3Message',pulse:'#d5a044',waves:3},
+ 'percent-100':{piece:1,kicker:'milestone4Kicker',message:'milestone4Message',pulse:'#e0b054',waves:2,complete:true},
+ 'colour-1':{piece:1,kicker:'milestone5Kicker',message:'milestone5Message',pulse:'#628b6b',waves:1},
+ 'stitches-100000':{piece:1,kicker:'milestone6Kicker',message:'milestone6Message',pulse:'#d5a044',waves:2},
+ 'stitches-66666':{piece:1,kicker:'milestone7Kicker',message:'milestone7Message',pulse:'#b83232',waves:1,metal:true}
 });
 const priority=['percent-100','stitches-66666','stitches-100000','percent-75','percent-50','percent-25','colour-1'];
 export function celebrationFor(fresh){const id=priority.find(id=>fresh.some(rule=>rule.id===id));return id?{id,...MILESTONES[id],kicker:t(MILESTONES[id].kicker),message:t(MILESTONES[id].message),name:fresh.find(rule=>rule.id===id).name}:null;}
 export const CELEBRATION_MS=3000;
-const SOUND_KEY='cookie-stitch:milestone-sound';
 
 export function drawMilestoneCookie(canvas,milestone={piece:1}){
  const c=canvas.getContext('2d');if(!c)return;const w=canvas.width,p=w/16;
@@ -33,42 +32,17 @@ export function drawMilestoneCookie(canvas,milestone={piece:1}){
 }
 
 export class MilestoneCelebration {
- constructor(root,{onReveal=()=>{},storage,environment=globalThis}={}){
-  this.root=root;this.env=environment;this.onReveal=onReveal;this.animations=[];this.run=0;this.soundEnabled=false;
-  try{this.storage=storage??environment.localStorage;this.soundEnabled=this.storage?.getItem(SOUND_KEY)==='on';}catch{}
+ constructor(root,{onReveal=()=>{},environment=globalThis}={}){
+  this.root=root;this.env=environment;this.onReveal=onReveal;this.animations=[];this.run=0;
   const doc=root.ownerDocument;
   this.layer=doc.createElement('div');this.layer.className='milestone-layer';this.layer.hidden=true;
   this.layer.innerHTML='<div class="milestone-effects" aria-hidden="true"></div><div class="milestone-panel"><canvas class="milestone-cookie" width="192" height="192" aria-hidden="true"></canvas><div class="milestone-kicker"></div><div class="milestone-name"></div><div class="milestone-message"></div><div class="milestone-extra"></div></div><div class="milestone-announcement" role="status" aria-live="polite" aria-atomic="true"></div>';
   this.effects=this.layer.querySelector('.milestone-effects');this.panel=this.layer.querySelector('.milestone-panel');root.append(this.layer);
  }
- setSound(enabled){this.soundEnabled=Boolean(enabled);try{this.storage?.setItem(SOUND_KEY,enabled?'on':'off');}catch{}if(enabled)this.armAudio();}
- armAudio(){
-  if(!this.soundEnabled)return;
-  try{const Audio=this.env.AudioContext||this.env.webkitAudioContext;if(!Audio)return;this.audio??=new Audio();this.audio.resume()?.catch(()=>{});}catch{}
- }
- playSound(m){
-  if(!this.soundEnabled)return;
-  this.armAudio();if(!this.audio)return;
-  try{
-   const a=this.audio,now=a.currentTime;
-   if(m.metal){
-    const shaper=a.createWaveShaper(),filter=a.createBiquadFilter(),volume=a.createGain(),curve=new Float32Array(2048);
-    for(let i=0;i<curve.length;i++)curve[i]=Math.tanh(((i/(curve.length-1))*2-1)*3);shaper.curve=curve;
-    filter.type='lowpass';filter.frequency.value=1200;volume.gain.setValueAtTime(0,now);volume.gain.linearRampToValueAtTime(.045,now+.025);volume.gain.exponentialRampToValueAtTime(.0001,now+.95);shaper.connect(filter);filter.connect(volume);volume.connect(a.destination);
-    for(const frequency of m.notes){const oscillator=a.createOscillator(),gain=a.createGain();oscillator.type='sawtooth';oscillator.frequency.value=frequency;gain.gain.value=.22;oscillator.connect(gain);gain.connect(shaper);this.startTone(oscillator,gain,now,now+1);}
-   }else m.notes.forEach((frequency,i)=>{
-    const oscillator=a.createOscillator(),gain=a.createGain();oscillator.type='sine';oscillator.frequency.value=frequency;gain.gain.setValueAtTime(0,now+i*.095);gain.gain.linearRampToValueAtTime(.035,now+i*.095+.012);gain.gain.exponentialRampToValueAtTime(.0001,now+i*.095+.55);oscillator.connect(gain);gain.connect(a.destination);this.startTone(oscillator,gain,now+i*.095,now+i*.095+.6);
-   });
-  }catch{}
- }
- startTone(oscillator,gain,start,end){
-  this.tones??=new Set();const tone={oscillator,gain};this.tones.add(tone);oscillator.onended=()=>{this.tones.delete(tone);oscillator.disconnect();gain.disconnect();};oscillator.start(start);oscillator.stop(end);
- }
  animate(node,frames,options){try{if(node.animate)this.animations.push(node.animate(frames,options));}catch{}}
  dismiss(){
   if(this.layer.hidden)return;
   this.run++;this.env.clearTimeout(this.timer);this.env.cancelAnimationFrame(this.frame);this.animations.forEach(a=>a.cancel());this.animations=[];
-  for(const tone of this.tones||[]){try{tone.oscillator.stop();}catch{}}this.tones?.clear();
   this.layer.hidden=true;this.effects.replaceChildren();this.onReveal(0);
  }
  show(fresh,{x,y,color,crossStitchesOnly=false}={}){
@@ -84,7 +58,6 @@ export class MilestoneCelebration {
   // Remain visible even when Web Animations are unavailable.
   this.panel.style.opacity='1';this.panel.style.transform='translate(-50%,-50%)';
   const reduced=this.env.matchMedia?.('(prefers-reduced-motion: reduce)').matches??false,duration=CELEBRATION_MS+(m.complete?650:0);
-  this.playSound(m);
   if(reduced){if(m.complete)this.onReveal(1);}
   else{
    const flash=this.element('milestone-flash');flash.style.setProperty('--milestone-x',x+'px');flash.style.setProperty('--milestone-y',y+'px');this.animate(flash,[{opacity:0},{opacity:1,offset:.25},{opacity:0}],{duration:1100,fill:'forwards'});

@@ -11,7 +11,7 @@ const PDF_VENDOR=Object.freeze({
  'pdf-engine-LICENSE.txt':'1300d48e3781c171b22376cb30bd369e4bbce47b7157aef734eabfbae297bf7b',
 });
 
-export const PUBLIC_FILES=['_headers','achievements.mjs','app.mjs','celebrations.mjs','diagnostics.mjs','cookie-icon-32.png','cookie-icon-180.png','cookie-icon-192.png','cookie-icon-512.png','cookie-icon-maskable.png','index.html','i18n.mjs','local-boot.mjs','local-project.mjs','manifest.webmanifest','progress.mjs','project-store.mjs','skein-calculator.mjs','style.css','sw.js','pdf-import.mjs',...Object.keys(PDF_VENDOR)].sort();
+export const PUBLIC_FILES=['_headers','achievements.mjs','app.mjs','celebrations.mjs','compact-progress.mjs','diagnostics.mjs','cookie-icon-32.png','cookie-icon-180.png','cookie-icon-192.png','cookie-icon-512.png','cookie-icon-maskable.png','index.html','i18n.mjs','local-boot.mjs','local-project.mjs','manifest.webmanifest','progress.mjs','project-store.mjs','skein-calculator.mjs','stitch-input.mjs','style.css','sw.js','pdf-import.mjs',...Object.keys(PDF_VENDOR)].sort();
 export async function readPublicFiles(directory){
  const actual=(await readdir(directory)).sort();
  if(JSON.stringify(actual)!==JSON.stringify(PUBLIC_FILES))throw Error('Unexpected public files; release stopped');

@@ -1,18 +1,19 @@
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.4.9';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.4.9';
-import {Progress,supplementProgress} from './progress.mjs?v=0.4.9';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.4.9';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.4.9';
-import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.4.9';
-import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.4.9';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.4.9';
-import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.4.9';
+import {visibleCell,paintStroke} from './stitch-input.mjs?v=0.5.1';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.5.1';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.5.1';
+import {Progress,supplementProgress} from './progress.mjs?v=0.5.1';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.1';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.5.1';
+import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.5.1';
+import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.5.1';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.5.1';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.5.1';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
 let currentPackage, projectInstance, projectStore, pattern, progress, symbols, overview, key, selected=0, mode='pan', isolate=true;
 let view={size:22,x:38,y:45}, cw=0,ch=0, frame=0, saveTimer, toastTimer, restoredBackup, stale=false, recoveryNeeded=false, workspaceDeleting=false;
-let progressSavePending=false,skeinSettings;
+let progressSavePending=false,skeinSettings,unavailableProgress=null;
 const canvas=$('chart'),ctx=canvas.getContext('2d'),mini=$('minimap'),mctx=mini.getContext('2d');
 let achievementTimer,celebrations,celebrationReveal=0;
 function updateCollection(){const revealed=progress.achievements.discovered;$('focusCollection').hidden=!revealed;const brand=document.querySelector('.brand');brand.classList.toggle('collection-ready',revealed);if(revealed){brand.setAttribute('role','button');brand.setAttribute('tabindex','0');brand.setAttribute('aria-label',t('collectionOpen'));}else{brand.removeAttribute('role');brand.removeAttribute('tabindex');brand.setAttribute('aria-label','Cookie Stitch');}}
@@ -29,12 +30,11 @@ function openCollection(){
  info(t('collection'),`${t('collectionIntro')}<div class=achievement-grid>${availableRules(pattern).map(r=>{
   const unlocked=a.unlocked.includes(r.id),special=celebrationFor([r]);
   return `<article class=achievement-card><span aria-hidden=true>${unlocked?special?`<canvas width="96" height="96" data-milestone="${r.id}"></canvas>`:'🍪':'◌'}</span><strong>${unlocked?r.name:t('hiddenCookie')}</strong></article>`;
- }).join('')}</div><label class="milestone-sound-setting"><input type="checkbox" id="milestoneSound"> ${t('sound')}</label>`);
+ }).join('')}</div>`);
  $('dialogContent').querySelectorAll('canvas[data-milestone]').forEach(canvas=>drawMilestoneCookie(canvas,celebrationFor(availableRules(pattern).filter(rule=>rule.id===canvas.dataset.milestone))));
- $('milestoneSound').checked=celebrations?.soundEnabled??false;$('milestoneSound').onchange=event=>celebrations?.setSound(event.target.checked);
 }
 let focused=false, centerOnResize=null;
-let counts, paletteButtons=[], pointers=new Map(), gesture=null, lastCell=null, touched=false;
+let counts, paletteButtons=[], pointers=new Map(), gesture=null;
 let backstitchColor=0;
 const modes={pan:t('panHint'),park:t('parkHint'),done:t('doneHint'),erase:t('eraseHint'),backstitch:t('backstitchHint')};
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,4200);}
@@ -71,14 +71,14 @@ function buildPalette(){
   pattern.palette.forEach((p,i)=>{const b=document.createElement('button');b.className='color-row';b.dataset.color=String(i);b.setAttribute('aria-pressed','false');b.innerHTML=`<span class="symbol"></span><span class="color-name">DMC ${p.dmc}<span class="color-label">${t(pattern.backstitches?'paletteCrossTotal':'paletteTotal',{count:fmt(p.count)})}</span></span><span class="remaining"></span>`;updateSymbol(b.firstElementChild,i,32);b.onclick=()=>chooseColor(i);frag.append(b);paletteButtons.push(b);});
   $('palette').append(frag);
 }
-function chooseColor(i){if(!Number.isInteger(i)||i<0||i>=pattern.palette.length)return;celebrations?.dismiss();selected=i;if(!stale)collect(false,i);updateUI();requestDraw();queueSave();}
+function chooseColor(i){if(pointers.size||!Number.isInteger(i)||i<0||i>=pattern.palette.length)return;celebrations?.dismiss();selected=i;if(!stale)collect(false,i);updateUI();requestDraw();queueSave();}
 function updateUI(){
  if(stale&&$('skeinDialog').open)$('skeinDialog').close();
  counts=progress.counts();const p=pattern.palette[selected];const remain=p.count-counts.done[selected];
  $('activeDmc').textContent=`DMC ${p.dmc}`;updateSymbol($('activeSymbol'),selected,36);
  $('activeRemaining').textContent=fmt(remain);$('activeParked').textContent=fmt(counts.parked[selected]);$('activeDone').textContent=fmt(counts.done[selected]);
- $('totalPercent').textContent=percent(counts.totalDone/progress.totalStitches,2);
- $('totalCount').textContent=t(pattern.backstitches?'crossProgressDone':'progressDone',{done:fmt(counts.totalDone),total:fmt(progress.totalStitches)});
+ $('totalPercent').textContent=unavailableProgress?'–':percent(counts.totalDone/progress.totalStitches,2);
+ $('totalCount').textContent=unavailableProgress?t('checkProgress'):t(pattern.backstitches?'crossProgressDone':'progressDone',{done:fmt(counts.totalDone),total:fmt(progress.totalStitches)});
  $('progressFill').style.width=`${counts.totalDone/progress.totalStitches*100}%`;
  const pendingReview=progress.states.reduce((n,s)=>n+(s===4),0);$('reviewNext').hidden=!pendingReview;$('reviewNext').textContent=t('reviewCount',{count:fmt(pendingReview)});
  $('undo').disabled=!progress.undoStack.length||stale;$('redo').disabled=!progress.redoStack.length||stale;
@@ -155,7 +155,12 @@ function applyView(v){
 function requestDraw(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
 function clampView(){if(!pattern)return;view.x=Math.max(40-pattern.width*view.size,Math.min(cw-40,view.x));view.y=Math.max(40-pattern.height*view.size,Math.min(ch-40,view.y));}
 function setFocused(value){if(pointers.size||!pattern)return;centerOnResize={x:(cw/2-view.x)/view.size,y:(ch/2-view.y)/view.size};focused=value;document.body.classList.toggle('focus-mode',focused);$('focusToggle').setAttribute('aria-pressed',String(focused));$('focusLabel').textContent=focused?t('controls'):t('focus');$('focusToggle').title=focused?t('focusShow'):t('focusHide');$('sidebar').classList.remove('open');$('paletteToggle').setAttribute('aria-expanded','false');showProjectMenu(false);resize();queueSave();}
-function resize(){celebrations?.dismiss();const r=$('chartWrap').getBoundingClientRect();cw=r.width;ch=r.height;if(centerOnResize){view.x=cw/2-centerOnResize.x*view.size;view.y=ch/2-centerOnResize.y*view.size;centerOnResize=null;}const dpr=Math.min(window.devicePixelRatio||1,2);canvas.width=Math.round(cw*dpr);canvas.height=Math.round(ch*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);clampView();requestDraw();}
+function resize(){
+ celebrations?.dismiss();const r=$('chartWrap').getBoundingClientRect();
+ if(pointers.size&&(cw!==r.width||ch!==r.height)){
+  progress.cancel();gesture={kind:'blocked'};
+ }
+ cw=r.width;ch=r.height;if(centerOnResize){view.x=cw/2-centerOnResize.x*view.size;view.y=ch/2-centerOnResize.y*view.size;centerOnResize=null;}const dpr=Math.min(window.devicePixelRatio||1,2);canvas.width=Math.round(cw*dpr);canvas.height=Math.round(ch*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);clampView();requestDraw();}
 // Visual trial threshold against the cream canvas, not a progress classification.
 function needsHighlightOutline(hex){
  const rgb=hex.slice(1).match(/.{2}/g).map(v=>{const c=parseInt(v,16)/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;});
@@ -231,7 +236,7 @@ function drawMini(){
  if(w>0&&h>0){mctx.save();mctx.beginPath();mctx.rect(x,y,w,h);mctx.clip();mctx.drawImage(overview,0,0,width,height);mctx.restore();mctx.strokeStyle='#704326';mctx.lineWidth=2;mctx.strokeRect(x,y,Math.max(2,w),Math.max(2,h));}
 }
 function localPoint(e){const r=canvas.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
-function cellAt(p){const x=Math.floor((p.x-view.x)/view.size),y=Math.floor((p.y-view.y)/view.size);return p.x>=24&&p.y>=24&&x>=0&&x<pattern.width&&y>=0&&y<pattern.height?{x,y,index:y*pattern.width+x}:null;}
+function cellAt(p){return visibleCell(p,pattern,view,cw,ch);}
 function markBackstitch(p){
  if(stale){toast(t('changedElsewhere'));return;}
  if(p.x<24||p.y<24||p.x>=cw||p.y>=ch)return;
@@ -251,19 +256,17 @@ function markBackstitch(p){
  progress.setBackstitch(closest,!progress.backstitchStates[closest]);
  if(progress.commit()){changedProgress('backstitch');updateUI();}
 }
-function paint(cell){if(!cell)return;const target=mode==='done'?2:0;if(progress.set(cell.index,target,selected))touched=true;}
-function paintLine(a,b){if(!b)return;if(!a){paint(b);return;}const dx=b.x-a.x,dy=b.y-a.y,steps=Math.max(Math.abs(dx),Math.abs(dy));for(let j=0;j<=steps;j++){const x=Math.round(a.x+dx*(steps?j/steps:0)),y=Math.round(a.y+dy*(steps?j/steps:0));paint({x,y,index:y*pattern.width+x});}}
-function pinchStart(){const pts=[...pointers.values()];if(pts.length<2)return;if(progress.pending)progress.cancel();lastCell=null;const a=pts[0],b=pts[1];const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};gesture={kind:'pinch',distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),size:view.size,anchorX:(mid.x-view.x)/view.size,anchorY:(mid.y-view.y)/view.size};requestDraw();}
+function pinchStart(){const pts=[...pointers.values()];if(pts.length<2)return;if(progress.pending)progress.cancel();const a=pts[0],b=pts[1];const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};gesture={kind:'pinch',distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),size:view.size,anchorX:(mid.x-view.x)/view.size,anchorY:(mid.y-view.y)/view.size};requestDraw();}
 canvas.addEventListener('pointerdown',e=>{
- if(!pattern||e.button>0)return;celebrations?.dismiss();celebrations?.armAudio();e.preventDefault();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);const p=localPoint(e);pointers.set(e.pointerId,p);
+ if(!pattern||e.button>0)return;celebrations?.dismiss();e.preventDefault();canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);const p=localPoint(e);pointers.set(e.pointerId,p);
  if(pointers.size>1){pinchStart();return;}
  if(gesture?.kind==='blocked')return;
- touched=false;
  if(mode==='pan'||mode==='backstitch'){gesture={kind:'pan',tool:mode,start:p,origin:{...view},moved:false};canvas.style.cursor='grabbing';return;}
  if(stale){toast(t('changedElsewhere'));gesture={kind:'blocked'};return;}
  if(view.size<12){toast(t('zoomToMark'));gesture={kind:'blocked'};return;}
- if(mode==='park'){gesture={kind:'park',start:p,cell:cellAt(p),moved:false};return;}
- progress.begin();gesture={kind:'paint'};lastCell=cellAt(p);paint(lastCell);requestDraw();
+ if(mode==='park'){gesture={kind:'park',color:selected,start:p,cell:cellAt(p),moved:false};return;}
+ gesture={kind:'paint',move:paintStroke(progress,mode,selected,{...view},cw,ch)};
+ gesture.move(p);requestDraw();
 });
 canvas.addEventListener('pointermove',e=>{
  if(!pattern)return;const p=localPoint(e),cell=cellAt(p);if(cell)$('coordinates').textContent=t('coordinates',{x:fmt(cell.x+1),y:fmt(cell.y+1)});
@@ -271,30 +274,54 @@ canvas.addEventListener('pointermove',e=>{
  if(gesture?.kind==='pinch'&&pointers.size>=2){const[a,b]=[...pointers.values()],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};view.size=Math.max(.5,Math.min(64,gesture.size*Math.hypot(a.x-b.x,a.y-b.y)/gesture.distance));view.x=mid.x-gesture.anchorX*view.size;view.y=mid.y-gesture.anchorY*view.size;clampView();requestDraw();return;}
  if(gesture?.kind==='pan'){const dx=p.x-gesture.start.x,dy=p.y-gesture.start.y;if(Math.hypot(dx,dy)>5)gesture.moved=true;if(gesture.moved){view.x=gesture.origin.x+dx;view.y=gesture.origin.y+dy;clampView();requestDraw();}}
  if(gesture?.kind==='park'&&Math.hypot(p.x-gesture.start.x,p.y-gesture.start.y)>6)gesture.moved=true;
- if(gesture?.kind==='paint'){paintLine(lastCell,cell);lastCell=cell;requestDraw();}
+ if(gesture?.kind==='paint'){gesture.move(p);requestDraw();}
 });
 function pointerEnd(e,cancelled=false){
- if(!pointers.has(e.pointerId))return;const p=pointers.get(e.pointerId);pointers.delete(e.pointerId);
- if(gesture?.kind==='paint'){if(cancelled)progress.cancel();else if(progress.commit()){changedProgress('paint');collect(false,null,progress.undoStack.at(-1)?.at(-1)?.[0]);updateUI();}else if(!touched)toast(t('noOpenStitches'));}
- if(gesture?.kind==='park'&&!cancelled&&!gesture.moved){const c=cellAt(p);if(c&&c.index===gesture.cell?.index){progress.begin();const parked=progress.states[c.index]===3;const changed=progress.set(c.index,parked?0:3,selected);progress.commit();if(changed){changedProgress('park');collect(!parked,null,c.index);updateUI();toast(parked?t('threadPickedUp'):t('threadParked'));}else toast(t('chooseOpenSquare'));}}
- if(gesture?.kind==='pan'&&!gesture.moved&&!cancelled){
-  if(gesture.tool==='backstitch'){
-   const end=localPoint(e);
-   if(Math.hypot(end.x-gesture.start.x,end.y-gesture.start.y)<=5)markBackstitch(end);
-  }else{const cell=cellAt(p);if(cell)chooseColor(pattern.cells[cell.index]);}
+ if(!pointers.has(e.pointerId))return;
+ const p=localPoint(e);
+ pointers.delete(e.pointerId);
+ if(gesture?.kind==='paint'){
+  if(cancelled)progress.cancel();
+  else{
+   gesture.move(p);
+   if(progress.commit()){
+    changedProgress('paint');
+    collect(false,null,progress.undoStack.at(-1)?.at(-1)?.[0]);
+    updateUI();
+   }else toast(t('noOpenStitches'));
+  }
  }
- if(pointers.size){gesture={kind:'blocked'};}else{gesture=null;lastCell=null;canvas.style.cursor='';queueSave();}
+ if(!cancelled&&gesture?.start&&!gesture.moved){
+  const distance=Math.hypot(p.x-gesture.start.x,p.y-gesture.start.y);
+  const cell=cellAt(p);
+  if(gesture.kind==='park'&&distance<=6&&cell&&cell.index===gesture.cell?.index){
+   progress.begin();
+   const parked=progress.states[cell.index]===3;
+   progress.set(cell.index,parked?0:3,gesture.color);
+   if(progress.commit()){
+    changedProgress('park');
+    collect(!parked,null,cell.index);
+    updateUI();
+    toast(parked?t('threadPickedUp'):t('threadParked'));
+   }else toast(t('chooseOpenSquare'));
+  }
+  if(gesture.kind==='pan'&&distance<=5){
+   if(gesture.tool==='backstitch')markBackstitch(p);
+   else if(cell)chooseColor(pattern.cells[cell.index]);
+  }
+ }
+ if(pointers.size){gesture={kind:'blocked'};}else{gesture=null;canvas.style.cursor='';queueSave();}
  requestDraw();
 }
 canvas.addEventListener('pointerup',e=>pointerEnd(e));canvas.addEventListener('pointercancel',e=>pointerEnd(e,true));canvas.addEventListener('lostpointercapture',e=>{if(pointers.has(e.pointerId))pointerEnd(e,true);});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 function zoom(factor,p={x:cw/2,y:ch/2}){if(!pattern||pointers.size)return;celebrations?.dismiss();const old=view.size;view.size=Math.max(.5,Math.min(64,old*factor));view.x=p.x-(p.x-view.x)/old*view.size;view.y=p.y-(p.y-view.y)/old*view.size;clampView();requestDraw();queueSave();}
 canvas.addEventListener('wheel',e=>{e.preventDefault();if(!pattern||pointers.size)return;celebrations?.dismiss();if(e.ctrlKey||e.metaKey)zoom(Math.exp(-e.deltaY*.012),localPoint(e));else{view.x-=e.deltaX;view.y-=e.deltaY;clampView();requestDraw();queueSave();}},{passive:false});
-function fit(){if(!pattern)return;if(mode!=='backstitch')setMode('pan');view.size=Math.max(.5,Math.min((cw-80)/pattern.width,(ch-80)/pattern.height));view.x=(cw-pattern.width*view.size)/2+12;view.y=(ch-pattern.height*view.size)/2+12;requestDraw();queueSave();}
-function navigateMini(e){celebrations?.dismiss();const r=mini.getBoundingClientRect(),x=Math.max(0,Math.min(pattern.width,(e.clientX-r.left)/r.width*pattern.width)),y=Math.max(0,Math.min(pattern.height,(e.clientY-r.top)/r.height*pattern.height));view.x=cw/2-x*view.size;view.y=ch/2-y*view.size;clampView();requestDraw();queueSave();}
+function fit(){if(!pattern||pointers.size)return;if(mode!=='backstitch')setMode('pan');view.size=Math.max(.5,Math.min((cw-80)/pattern.width,(ch-80)/pattern.height));view.x=(cw-pattern.width*view.size)/2+12;view.y=(ch-pattern.height*view.size)/2+12;requestDraw();queueSave();}
+function navigateMini(e){if(pointers.size)return;celebrations?.dismiss();const r=mini.getBoundingClientRect(),x=Math.max(0,Math.min(pattern.width,(e.clientX-r.left)/r.width*pattern.width)),y=Math.max(0,Math.min(pattern.height,(e.clientY-r.top)/r.height*pattern.height));view.x=cw/2-x*view.size;view.y=ch/2-y*view.size;clampView();requestDraw();queueSave();}
 mini.addEventListener('pointerdown',e=>{if(!pattern)return;e.preventDefault();mini.setPointerCapture(e.pointerId);navigateMini(e);});mini.addEventListener('pointermove',e=>{if(mini.hasPointerCapture(e.pointerId))navigateMini(e);});
 function changeHistory(kind){if(stale||!progress||pointers.size)return;celebrations?.dismiss();if(progress[kind]()){changedProgress(kind);updateUI();requestDraw();}}
-function nextColor(){const start=selected;for(let j=1;j<=pattern.palette.length;j++){const i=(start+j)%pattern.palette.length;if(pattern.palette[i].count-counts.done[i]>0){chooseColor(i);paletteButtons[i].scrollIntoView({block:'nearest'});toast(t('continueDmc',{dmc:pattern.palette[i].dmc}));return;}}toast(t(pattern.backstitches?'allCrossesDone':'allDone'));}
+function nextColor(){if(pointers.size)return;const start=selected;for(let j=1;j<=pattern.palette.length;j++){const i=(start+j)%pattern.palette.length;if(pattern.palette[i].count-counts.done[i]>0){chooseColor(i);paletteButtons[i].scrollIntoView({block:'nearest'});toast(t('continueDmc',{dmc:pattern.palette[i].dmc}));return;}}toast(t(pattern.backstitches?'allCrossesDone':'allDone'));}
 let backupForDownload;
 function downloadBackupFile(file){
  const url=URL.createObjectURL(file.slice(0,file.size,'application/octet-stream'));
@@ -313,13 +340,13 @@ function backupExportError(error){
  recordDiagnostic('backup-export-failed',{error:diagnosticError(error)});
  toast(errorText(error,'backupExportFailed'));
 }
-async function saveProjectBackup(backup,prefix='cookie-stitch-project'){
+async function saveProjectBackup(backup,prefix='cookie-stitch-project',direct=false){
  const file=new File([exportProject(currentPackage,backup)],`${prefix}-${fileTimestamp()}.json`,{type:'application/json'});
  // iPad Safari can identify itself as a Mac when using its desktop site mode.
  const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  const data={files:[file]};
- if(!appleMobile||!navigator.share||!navigator.canShare?.(data)){
+ if(direct||!appleMobile||!navigator.share||!navigator.canShare?.(data)){
   downloadBackupFile(file);
   return;
  }
@@ -332,20 +359,20 @@ async function saveProjectBackup(backup,prefix='cookie-stitch-project'){
   $('backupDownloadDialog').showModal();
  }
 }
-async function saveBackup(){
- if(!progress)return;
+async function saveBackup(direct=false){
+ if(!progress||unavailableProgress)return;
  try{
-  if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}
-  await saveProjectBackup(progress.backup(snapshotView()));
+  if(progress.pending||pointers.size){progress.cancel();pointers.clear();gesture=null;requestDraw();}
+  await saveProjectBackup(progress.backup(snapshotView()),undefined,direct);
  }catch(error){backupExportError(error);}
 }
-async function saveRecoveryBackup(){
+async function saveRecoveryBackup(direct=false){
  let backup;
  try{backup=projectStore.recovery();}
  catch{toast(t('recoveryUnreadable'));return;}
  if(!backup){toast(t('noRecovery'));return;}
  showProjectMenu(false);
- try{await saveProjectBackup(backup,'cookie-stitch-previous-project');}
+ try{await saveProjectBackup(backup,'cookie-stitch-previous-project',direct);}
  catch(error){backupExportError(error);}
 }
 function exportDiagnostics(){
@@ -457,15 +484,60 @@ function bindLanguage(id,onChange){
   }
  };
 }
+function updateBackupControls(){
+ const blocked=Boolean(unavailableProgress);
+ $('resolveProgress').hidden=!blocked;
+ $('backupButton').disabled=$('menuBackup').disabled=$('directBackup').disabled=blocked;
+ $('emergencyBackup').disabled=$('emergencyDownload').disabled=blocked;
+ $('compareRecovery').hidden=!blocked;
+}
+function confirmRestore(backup){
+ const safeView=new Progress(pattern).decode(backup).view;
+ restoredBackup={...backup,view:safeView};
+ $('restoreError').textContent='';
+ $('restoreWarning').textContent=t(unavailableProgress?'repairWarning':'restoreWarning');
+ $('restoreSummary').textContent=t('restoreSummary',{done:fmt(backup.done.length),parked:fmt(backup.parked?.length||0)});
+ if(pattern.backstitches)$('restoreSummary').textContent+=' '+(backup.version===5?
+  t('backstitchBackupCount',{done:fmt(backup.backstitchDone.length)}):t(unavailableProgress?'legacyBackstitchRepair':'legacyBackstitchRestore'));
+ $('restoreDialog').showModal();
+}
+function openRecovery(){
+ if(!unavailableProgress)return;
+ const dialog=$('recoveryDialog');
+ $('recoveryHeading').textContent=t(unavailableProgress);
+ $('recoveryError').textContent='';
+ const describe=(id,backup)=>{
+  const date=Number.isFinite(Date.parse(backup.savedAt))?new Date(backup.savedAt).toLocaleString(language):t('unknownDate');
+  $(id).textContent=t(id,{date,done:fmt(backup.done.length),parked:fmt(backup.parked?.length??0)});
+  if(backup.version===5)$(id).textContent+=' '+t('backstitchBackupCount',{done:fmt(backup.backstitchDone.length)});
+ };
+ const review=backup=>{dialog.close();confirmRestore(backup);};
+ $('usePrevious').disabled=true;
+ try{
+  const previous=projectStore.recovery();
+  if(previous){
+   describe('previousSummary',previous);
+   $('usePrevious').disabled=!projectStore.lockHeld;
+   $('usePrevious').onclick=()=>review(previous);
+  }else $('previousSummary').textContent=t('noRecovery');
+ }catch{$('previousSummary').textContent=t('recoveryUnreadable');}
+ describe('originalSummary',currentPackage.progress);
+ $('useOriginal').onclick=()=>review(currentPackage.progress);
+ $('useExternal').onclick=()=>{dialog.close();$('restoreInput').click();};
+ $('useOriginal').disabled=$('useExternal').disabled=!projectStore.lockHeld;
+ if(!projectStore.lockHeld)$('recoveryError').textContent=t('lockedElsewhere');
+ if(!dialog.open)dialog.showModal();
+}
 function applyBackup(backup){
  if(stale&&!recoveryNeeded)throw new AppError('reloadFirst');
  if(pointers.size)throw new AppError('changeRunning');
  const merged=new Progress(pattern);
- merged.restore(progress.backup(snapshotView()));
- merged.restore(backup);
+ if(!unavailableProgress)merged.restore(progress.backup(snapshotView()),{initial:true});
+ merged.restore(backup,{initial:true});
  const next=merged.backup({...backup.view,skein:backup.view?.skein??skeinSettings});
  persistProgress({...next,localProject:true},'restore',{replaceCorrupt:recoveryNeeded});
- applyView(progress.restore(next));
+ applyView(progress.restore(next,{initial:Boolean(unavailableProgress)}));
+ unavailableProgress=null;updateBackupControls();
  stale=false;recoveryNeeded=false;updateUI();updateCollection();clampView();requestDraw();queueSave();
  toast(t('restored'));
 }
@@ -541,9 +613,12 @@ function bind(){
  $('colorSearch').oninput=()=>{const q=$('colorSearch').value.trim().toLowerCase().replace(/^dmc\s*/, '').trim();let hits=0;paletteButtons.forEach((b,i)=>{b.hidden=!pattern.palette[i].dmc.toLowerCase().includes(q);b.style.display=b.hidden?'none':'';if(!b.hidden)hits++;});let empty=$('noColors');if(!hits&&!empty){empty=document.createElement('p');empty.id='noColors';empty.className='empty-palette';empty.textContent=t('noColors');$('palette').append(empty);}else if(hits&&empty)empty.remove();};
  $('nextColor').onclick=nextColor;$('undo').onclick=()=>changeHistory('undo');$('redo').onclick=()=>changeHistory('redo');
  $('zoomIn').onclick=()=>zoom(1.3);$('zoomOut').onclick=()=>zoom(1/1.3);$('fit').onclick=fit;
- $('backupButton').onclick=saveBackup;$('emergencyBackup').onclick=saveBackup;
+ $('backupButton').onclick=$('emergencyBackup').onclick=()=>saveBackup();
+ $('directBackup').onclick=$('emergencyDownload').onclick=()=>{showProjectMenu(false);return saveBackup(true);};
  $('menuBackup').onclick=()=>{showProjectMenu(false);return saveBackup();};
- $('recoveryBackup').onclick=saveRecoveryBackup;
+ $('recoveryBackup').onclick=()=>saveRecoveryBackup();
+ $('directRecovery').onclick=()=>saveRecoveryBackup(true);
+ $('resolveProgress').onclick=$('compareRecovery').onclick=()=>{showProjectMenu(false);openRecovery();};
  const backupDownloadDialog=$('backupDownloadDialog');
  backupDownloadDialog.addEventListener('close',()=>{if(!backupDownloadDialog.open)backupForDownload=null;});
  $('downloadBackupFile').onclick=()=>{
@@ -560,7 +635,7 @@ function bind(){
  $('workspaceDiagnostics').onclick=()=>{showProjectMenu(false);exportDiagnostics();};
  bindLanguage('projectLanguage',saveBeforeProjectChange);
  document.addEventListener('click',e=>{if(!$('projectMenu').contains(e.target)&&!$('menuButton').contains(e.target))showProjectMenu(false);});
- $('openLocalProject').onclick=()=>{openProjectList({activeId:pattern.id,beforeLeave:saveBeforeProjectChange,deleteCurrent:{id:pattern.id,run:deleteCurrentProject},restoreCurrent:{id:pattern.id,instance:projectInstance,apply:applyBackup}});showProjectMenu(false);};
+ $('openLocalProject').onclick=()=>{openProjectList({activeId:pattern.id,beforeLeave:saveBeforeProjectChange,deleteCurrent:{id:pattern.id,run:deleteCurrentProject},restoreCurrent:{id:pattern.id,instance:projectInstance,repair:Boolean(unavailableProgress),apply:applyBackup}});showProjectMenu(false);};
  $('restoreButton').onclick=()=>{showProjectMenu(false);$('restoreInput').click();};
  $('restoreInput').onchange=async()=>{
   const file=$('restoreInput').files[0];$('restoreInput').value='';
@@ -572,12 +647,7 @@ function bind(){
    if(pkg&&pkg.pattern.id!==pattern.id)throw new AppError('backupNeedsProjectList');
    if(pkg&&!sameBackupTemplate(currentPackage,pkg))throw new AppError('projectMismatch');
    const backup=pkg?pkg.progress:incoming;
-   const safeView=new Progress(pattern).restore(backup);
-   restoredBackup={...backup,view:safeView};
-   $('restoreSummary').textContent=t('restoreSummary',{done:fmt(backup.done.length),parked:fmt(backup.parked?.length||0)});
-   if(pattern.backstitches)$('restoreSummary').textContent+=' '+(backup.version===5?
-    t('backstitchBackupCount',{done:fmt(backup.backstitchDone.length)}):t('legacyBackstitchRestore'));
-   $('restoreDialog').showModal();
+   confirmRestore(backup);
   }catch(error){
    info(t('restoreFailed'),'<p></p>');
    $('dialogContent').querySelector('p').textContent=errorText(error);
@@ -585,13 +655,13 @@ function bind(){
  };
  $('cancelRestore').onclick=()=>$('restoreDialog').close();
  $('restoreDialog').addEventListener('close',()=>{if(!$('restoreDialog').open)restoredBackup=null;});
- $('confirmRestore').onclick=()=>{if(!restoredBackup||pointers.size)return;try{applyBackup(restoredBackup);$('restoreDialog').close();restoredBackup=null;}catch(error){toast(errorText(error));}};
+ $('confirmRestore').onclick=()=>{if(!restoredBackup||pointers.size)return;try{applyBackup(restoredBackup);$('restoreDialog').close();restoredBackup=null;}catch(error){$('restoreError').textContent=errorText(error,'saveFailed');}};
  $('paletteToggle').onclick=()=>{const open=$('sidebar').classList.toggle('open');$('paletteToggle').setAttribute('aria-expanded',String(open));};
  document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||document.querySelector('dialog[open]'))return;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();changeHistory(e.shiftKey?'redo':'undo');}if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();setFocused(!focused);}if(e.key==='Escape'){if(!$('projectMenu').hidden)$('menuButton').focus();if(focused)setFocused(false);$('sidebar').classList.remove('open');$('paletteToggle').setAttribute('aria-expanded','false');showProjectMenu(false);}});
- window.addEventListener('pagehide',event=>{recordDiagnostic('page-hidden',{persisted:event.persisted,gesture:Boolean(progress.pending)});celebrations?.dismiss();if(progress.pending)progress.cancel();clearTimeout(saveTimer);save('pagehide');if(!workspaceDeleting)projectStore.releaseWriteLock();});
+ window.addEventListener('pagehide',event=>{recordDiagnostic('page-hidden',{persisted:event.persisted,gesture:Boolean(progress.pending)});celebrations?.dismiss();progress.cancel();pointers.clear();gesture=null;clearTimeout(saveTimer);save('pagehide');if(!workspaceDeleting)projectStore.releaseWriteLock();});
  window.addEventListener('pageshow',async event=>{
   if(!event.persisted||workspaceDeleting)return;
-  const neededRecovery=recoveryNeeded;
+  const neededRecovery=Boolean(unavailableProgress);
   stale=true;
   recoveryNeeded=false;
   let check='lock-unavailable';
@@ -610,14 +680,15 @@ function bind(){
   recordDiagnostic('page-restored',{check,stale});
   if(stale){
    if(!recoveryNeeded)projectStore.releaseWriteLock();
-   $('saveStatus').textContent=t('pleaseReload');
+   $('saveStatus').textContent=t(recoveryNeeded?'checkProgress':'pleaseReload');
    $('saveStatus').classList.add('error');
   }
+  if(unavailableProgress&&$('recoveryDialog').open)openRecovery();
   updateUI();
  });
  document.addEventListener('visibilitychange',()=>{
   recordDiagnostic(document.hidden?'background':'foreground',{gesture:Boolean(progress.pending)});
-  if(document.hidden){celebrations?.dismiss();if(progress.pending){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save('background');}
+  if(document.hidden){celebrations?.dismiss();if(progress.pending||pointers.size){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save('background');}
  });
  window.addEventListener('storage',e=>{if(e.key===key||e.key===null){recordDiagnostic('external-storage-change',{allKeys:e.key===null,missing:e.newValue===null,pending:progressSavePending});celebrations?.dismiss();clearTimeout(saveTimer);stale=true;recoveryNeeded=false;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
 }
@@ -672,6 +743,7 @@ async function start(){
   $('loading').hidden=true;
   return;
  }
+ unavailableProgress=null;
  currentPackage=installed.pkg;
  projectInstance=installed.instance;
  pattern=currentPackage.pattern;
@@ -679,7 +751,7 @@ async function start(){
  // The welcome screen only reads saved progress. Opening the workspace re-reads it.
  const welcomeStore=new ProjectStore(localStorage,pattern), welcomeProgress=new Progress(pattern);
  try{
-  const raw=welcomeStore.read();welcomeProgress.restore(raw===null?currentPackage.progress:JSON.parse(raw));
+  welcomeProgress.restore(welcomeStore.load(currentPackage.progress),{initial:true});
   const backup=welcomeProgress.backup(),done=backup.done.length,total=welcomeProgress.totalStitches;
   $('welcomeProgressFill').style.width=`${done/total*100}%`;
   $('welcomeProgressText').textContent=`${t(pattern.backstitches?'crossProgressCount':'progressCount',{done:fmt(done),total:fmt(total)})} · ${percent(done/total,1)}`;
@@ -723,8 +795,8 @@ async function start(){
  try{if(!await projectStore.acquireWriteLock())throw new AppError('lockedElsewhere');}catch(error){lockError=error;stale=true;recordDiagnostic('write-lock-failed',{error:diagnosticError(error)});}
  if(!await isProjectInstalled(pattern.id,projectInstance))throw new AppError('projectDeleteChanged');
  try{
-  const raw=projectStore.read();
-  const savedView=progress.restore(raw===null?currentPackage.progress:JSON.parse(raw));
+  const savedView=progress.restore(projectStore.load(currentPackage.progress),{initial:true});
+  const raw=projectStore.expectedRaw;
   fitOnOpen=raw===null&&savedView.size===undefined;
   recordDiagnostic('progress-loaded',{source:raw===null?'project-file':'local-storage',done:progress.counts().totalDone});
   if(savedView.color===undefined){
@@ -732,14 +804,19 @@ async function start(){
    selected=Math.max(0,pattern.palette.findIndex((colour,i)=>colour.count>done[i]));
   }
   applyView(savedView);
-  if(raw===null&&projectStore.lockHeld)persistProgress(progress.backup(snapshotView()),'initial');
-  progress.undoStack=[];progress.redoStack=[];
- }catch(e){restoreError=e;stale=true;recoveryNeeded=true;recordDiagnostic('progress-open-failed',{error:diagnosticError(e)});}
+ }catch(e){
+  restoreError=e;stale=true;recoveryNeeded=projectStore.lockHeld;
+  unavailableProgress=e.code==='missingProgress'?'missingProgress':'unreadableProgress';
+  recordDiagnostic('progress-open-failed',{error:diagnosticError(e)});
+ }
+ // Failure to store a valid first import still allows a file backup of the loaded work.
+ if(!restoreError&&projectStore.expectedRaw===null&&projectStore.lockHeld)save('initial');
+ updateBackupControls();
  $('appShell').hidden=false;$('importPanel').hidden=true;
  buildPalette();bind();setMode('pan');updateUI();updateCollection();new ResizeObserver(resize).observe($('chartWrap'));resize();
  if(fitOnOpen)fit();
  $('loading').hidden=true;
- if(restoreError){$('saveStatus').textContent=t('checkProgress');$('saveStatus').classList.add('error');info(t('unreadableProgress'),t('unreadableHelp'));}else if(lockError){$('saveStatus').textContent=t('readOnly');$('saveStatus').classList.add('error');info(t('alreadyOpen'),'<p></p>');$('dialogContent').querySelector('p').textContent=errorText(lockError);}else{$('saveStatus').textContent=t('saved');queueSave();}
+ if(restoreError){$('saveStatus').textContent=t('checkProgress');$('saveStatus').classList.add('error');openRecovery();}else if(lockError){$('saveStatus').textContent=t('readOnly');$('saveStatus').classList.add('error');info(t('alreadyOpen'),'<p></p>');$('dialogContent').querySelector('p').textContent=errorText(lockError);}else if($('storageWarning').hidden){queueSave();}
  paletteButtons[selected].scrollIntoView({block:'nearest'});
 
  }catch(error){

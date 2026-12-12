@@ -3,10 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "npm run test:unit && npm run test:browser",
+    "test:unit": "node --test tests/*.test.mjs",
+    "test:pdf": "node --test tests/pdf-originals.mjs",
+    "test:browser": "node --test tests/browser.mjs",
+    "test:all": "npm test && npm run test:pdf"
   },
   "devDependencies": {
-    "fake-indexeddb": "^6.2.8"
+    "fake-indexeddb": "^6.2.8",
+    "playwright": "1.66.0"
   },
   "engines": {
     "node": ">=22"
