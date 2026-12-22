@@ -1,4 +1,4 @@
-import {AppError} from './i18n.mjs?v=0.5.2';
+import {AppError} from './i18n.mjs?v=0.5.3';
 const amounts=[[1,'One little stitch'],[100,'Sweet hundred'],[111,'Make a stitch, make a wish'],[1000,'Cookie thousand'],[1111,'Just one more…'],[5000,'A handful of cookies'],[10000,'Five figures, tiny crosses'],[11111,'Elevenses'],[22222,'Seeing double'],[33333,'Triple chocolate'],[50000,'Half a hundred thousand hugs'],[55555,'High fives all round'],[66666,'Cookie of the Beast'],[77777,'Lucky batch'],[88888,'Infinite crumbs'],[99999,"One more couldn’t hurt"],[100000,'Six figures, one stitch at a time']];
 const percentages=[[1,'First bite'],[10,'Finding your rhythm'],[25,'A quarter cookie'],[50,'Halfway homemade'],[75,'Almost there'],[90,'One tough crumb'],[100,'Made with love']];
 const earlyCookies=[

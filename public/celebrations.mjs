@@ -1,4 +1,4 @@
-import {t,fmt} from './i18n.mjs?v=0.5.2';
+import {t,fmt} from './i18n.mjs?v=0.5.3';
 // Presentation only: callers supply newly earned rules after a committed own action.
 export const MILESTONES=Object.freeze({
  'stitches-42':{piece:1,kicker:'heartKicker',message:'heartMessage',pulse:'#cb4863',waves:1,heart:true},
@@ -55,7 +55,30 @@ export class MilestoneCelebration {
   this.effects=this.layer.querySelector('.milestone-effects');this.panel=this.layer.querySelector('.milestone-panel');root.append(this.layer);
  }
  animate(node,frames,options){try{if(node.animate)this.animations.push(node.animate(frames,options));}catch{}}
+ sparkle({x,y,size},icon){
+  this.dismiss();
+  if(this.env.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+  this.hop=icon?.animate?.([{transform:'none'},{transform:'translateY(-4px) rotate(-8deg) scale(1.09)'},{transform:'none'}],{duration:480,easing:'ease-out'});
+  // Palette discoveries have no changed square.
+  if(!Number.isFinite(x)||!Number.isFinite(y))return;
+  const spark=this.root.ownerDocument.createElement('div');
+  spark.className='cookie-spark';
+  spark.setAttribute('aria-hidden','true');
+  spark.style.left=x+'px';spark.style.top=y+'px';
+  spark.style.width=spark.style.height=size+'px';
+  spark.innerHTML='<i>✦</i><i>✦</i><i>✧</i>';
+  this.root.append(spark);
+  this.spark=spark;
+  this.sparkTimer=this.env.setTimeout(()=>this.clearSpark(),850);
+ }
+ clearSpark(){
+  if(!this.spark&&!this.hop)return;
+  this.env.clearTimeout(this.sparkTimer);
+  this.spark?.remove();this.spark=null;
+  this.hop?.cancel();this.hop=null;
+ }
  dismiss(){
+  this.clearSpark();
   if(this.layer.hidden)return;
   this.run++;this.env.clearTimeout(this.timer);this.env.cancelAnimationFrame(this.frame);this.animations.forEach(a=>a.cancel());this.animations=[];
   this.layer.hidden=true;this.effects.replaceChildren();this.onReveal(0);

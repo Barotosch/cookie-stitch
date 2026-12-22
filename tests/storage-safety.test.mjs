@@ -221,3 +221,26 @@ test('inconsistent legacy recovery versions cannot block a healthy main or a con
   assert.deepEqual(values,original);
  }
 });
+
+test('unread IDs follow the verified main only, without modifying recovery or older progress data',async()=>{
+ const {store,fresh,read}=await setup({current:fixture.progress,previous:empty});
+ await store.load(empty);
+ await store.migrate();
+ assert.deepEqual(store.unreadCookies,[]);
+ const data=structuredClone(fixture.progress);
+ data.achievements.discovered=true;
+ data.achievements.unlocked=['stitches-1','percent-1'];
+ const original=await read();
+ await store.save(data,{unread:['stitches-1','stitches-1','locked','percent-1']});
+ const latest=fresh();
+ assert.deepEqual(await latest.load(empty),data);
+ assert.deepEqual(latest.unreadCookies,['stitches-1','percent-1']);
+ await store.save(data);
+ assert.deepEqual(store.unreadCookies,latest.unreadCookies);
+ await store.save(data,{unread:['percent-1']});
+ assert.deepEqual(store.unreadCookies,['percent-1']);
+ await store.save(data,{unread:[]});
+ assert.deepEqual(store.unreadCookies,[]);
+ assert.deepEqual((await read()).previous,original.previous);
+ assert.deepEqual(store.recovery(),empty);
+});

@@ -66,3 +66,13 @@ test('bonus metadata rejects undeclared, duplicate or out of bounds entries',()=
   assert.throws(()=>validateAchievements({...a,extraCookies:{unlocked,discovered:true}}),{code:'invalidAchievements'});
  }
 });
+
+test('every cookie has an explanation matching the actual threshold',async()=>{
+ const {RULES}=await import('../public/achievements.mjs');
+ const {cookieReason}=await import('../public/collection.mjs');
+ for(const rule of RULES){
+  const reason=cookieReason(rule);
+  assert.ok(reason&&!reason.includes('{'),rule.id);
+  if(rule.n>1)assert.ok(reason.includes(rule.n.toLocaleString('en-US')),rule.id);
+ }
+});

@@ -1,13 +1,14 @@
-import {visibleCell,paintStroke} from './stitch-input.mjs?v=0.5.2';
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.5.2';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.5.2';
-import {Progress,supplementProgress} from './progress.mjs?v=0.5.2';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.2';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.5.2';
-import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.5.2';
-import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.5.2';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.5.2';
-import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.5.2';
+import {visibleCell,paintStroke} from './stitch-input.mjs?v=0.5.3';
+import {MilestoneCelebration} from './celebrations.mjs?v=0.5.3';
+import {renderCollection} from './collection.mjs?v=0.5.3';
+import {updateAchievements} from './achievements.mjs?v=0.5.3';
+import {Progress,supplementProgress} from './progress.mjs?v=0.5.3';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.3';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.5.3';
+import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.5.3';
+import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.5.3';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.5.3';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.5.3';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
@@ -15,23 +16,61 @@ let currentPackage, projectInstance, projectStore, pattern, progress, symbols, o
 let view={size:22,x:38,y:45}, cw=0,ch=0, frame=0, saveTimer, toastTimer, restoredBackup, stale=false, recoveryNeeded=false, workspaceDeleting=false;
 let progressSavePending=false,migrationFailed=false,skeinSettings,unavailableProgress=null;
 const canvas=$('chart'),ctx=canvas.getContext('2d'),mini=$('minimap'),mctx=mini.getContext('2d');
-let achievementTimer,celebrations,celebrationReveal=0;
-function updateCollection(){const revealed=progress.achievements.discovered;$('focusCollection').hidden=!revealed;const brand=document.querySelector('.brand');brand.classList.toggle('collection-ready',revealed);if(revealed){brand.setAttribute('role','button');brand.setAttribute('tabindex','0');brand.setAttribute('aria-label',t('collectionOpen'));}else{brand.removeAttribute('role');brand.removeAttribute('tabindex');brand.setAttribute('aria-label','Cookie Stitch');}}
-function collect(parked=false,viewedColor=null,cellIndex=null){
- const fresh=updateAchievements(progress,{ownAction:true,parked,viewedColor});updateCollection();if(!fresh.length)return;
- const notice=$('achievementNotice');clearTimeout(achievementTimer);notice.hidden=true;
- const origin=Number.isInteger(cellIndex)?{x:view.x+(cellIndex%pattern.width+.5)*view.size,y:view.y+(Math.floor(cellIndex/pattern.width)+.5)*view.size,color:pattern.palette[pattern.cells[cellIndex]].hex}:{};
- try{if(celebrations?.show(fresh,{...origin,crossStitchesOnly:Boolean(pattern.backstitches)}))return;}catch{celebrations?.dismiss();}
- notice.textContent='🍪 '+(fresh.length===1?fresh[0].name:t('cookiesNew',{count:fmt(fresh.length)}));notice.hidden=false;achievementTimer=setTimeout(()=>notice.hidden=true,6500);
+let achievementTimer,noticeId,celebrations,celebrationReveal=0;
+let unreadCookies=new Set();
+function updateCollection(){
+ const revealed=progress.achievements.discovered,brand=document.querySelector('.brand');
+ const count=revealed?unreadCookies.size:0;
+ const label=t('collectionOpen')+(count?' · '+t(count===1?'cookieUnreadOne':'cookieUnreadMany',{count:fmt(count)}):'');
+ for(const badge of [$('brandUnread'),$('focusUnread')]){
+  badge.hidden=!count;
+  badge.textContent=count?fmt(count):'';
+ }
+ $('focusCollection').hidden=!revealed;
+ $('focusCollection').setAttribute('aria-label',label);
+ brand.classList.toggle('collection-ready',revealed);
+ if(revealed){
+  brand.setAttribute('role','button');brand.setAttribute('tabindex','0');brand.setAttribute('aria-label',label);
+ }else{
+  brand.removeAttribute('role');brand.removeAttribute('tabindex');brand.setAttribute('aria-label','Cookie Stitch');
+ }
 }
-function openCollection(){
- if(!progress?.achievements.discovered)return;
- celebrations?.dismiss();const a=progress.achievements;
- info(t('collection'),`${t('collectionIntro')}<div class=achievement-grid>${availableRules(pattern).map(r=>{
-  const unlocked=a.unlocked.includes(r.id),special=celebrationFor([r]);
-  return `<article class=achievement-card><span aria-hidden=true>${unlocked?special?`<canvas width="96" height="96" data-milestone="${r.id}"></canvas>`:'🍪':'◌'}</span><strong>${unlocked?r.name:t('hiddenCookie')}</strong></article>`;
- }).join('')}</div>`);
- $('dialogContent').querySelectorAll('canvas[data-milestone]').forEach(canvas=>drawMilestoneCookie(canvas,celebrationFor(availableRules(pattern).filter(rule=>rule.id===canvas.dataset.milestone))));
+function hideCookieNotice(){
+ clearTimeout(achievementTimer);
+ $('achievementNotice').hidden=true;
+ noticeId=undefined;
+}
+function collect(parked=false,viewedColor=null,cellIndex=null){
+ const fresh=updateAchievements(progress,{ownAction:true,parked,viewedColor});
+ if(!fresh.length)return;
+ for(const rule of fresh)unreadCookies.add(rule.id);
+ updateCollection();
+ hideCookieNotice();
+ const origin=Number.isInteger(cellIndex)?{x:view.x+(cellIndex%pattern.width+.5)*view.size,y:view.y+(Math.floor(cellIndex/pattern.width)+.5)*view.size,color:pattern.palette[pattern.cells[cellIndex]].hex}:{};
+ try{
+  if(celebrations?.show(fresh,{...origin,crossStitchesOnly:Boolean(pattern.backstitches)}))return;
+  celebrations?.sparkle({...origin,size:view.size},focused?$('focusCollection'):document.querySelector('.brand-icon'));
+ }catch{celebrations?.dismiss();}
+ noticeId=fresh.length===1?fresh[0].id:undefined;
+ const message=noticeId?fresh[0].name:t('cookiesNew',{count:fmt(fresh.length)});
+ $('cookieName').textContent=message;
+ $('cookieAnnouncement').textContent=noticeId?t('cookieUnlocked')+' · '+message:message;
+ $('achievementNotice').hidden=false;
+ achievementTimer=setTimeout(hideCookieNotice,6500);
+}
+function openCollection(showId){
+ if(!progress?.achievements.discovered||pointers.size||applying||$('infoDialog').open)return;
+ celebrations?.dismiss();
+ hideCookieNotice();
+ info(t('collection'),t('collectionIntro')+'<div class="achievement-grid"></div>');
+ const grid=$('dialogContent').querySelector('.achievement-grid');
+ renderCollection(grid,progress,unreadCookies,id=>{
+  if(stale||!unreadCookies.delete(id))return;
+  updateCollection();
+  clearTimeout(saveTimer);
+  $('saveStatus').textContent=t('saving');
+  save('cookie-read');
+ },showId);
 }
 let focused=false, centerOnResize=null;
 let counts, paletteButtons=[], pointers=new Map(), gesture=null;
@@ -129,14 +168,14 @@ function save(reason='timer'){
  if(stale||applying||!progress||progress.pending)return saveTail;
  // Keep at most one waiting snapshot, even during rapid edits on a large chart.
  const waiting=Boolean(queuedSave);
- queuedSave={ticket:++generation,reason,data:{...progress.backup(snapshotView()),localProject:true}};
+ queuedSave={ticket:++generation,reason,unread:[...unreadCookies],data:{...progress.backup(snapshotView()),localProject:true}};
  if(waiting)return saveTail;
  saveTail=saveTail.then(async()=>{
-  const {ticket,reason,data}=queuedSave;
+  const {ticket,reason,data,unread}=queuedSave;
   queuedSave=null;
   if(stale)return;
   try{
-   await persistProgress(data,reason);
+   await persistProgress(data,reason,{unread});
    if(ticket===generation&&!stale)saved();
   }catch(error){
    if(error instanceof StorageConflict||error.code==='projectDeleteChanged'){
@@ -594,8 +633,8 @@ async function replaceProgress(next,reason,apply){
  const work=saveTail.then(async()=>{
   if(stale&&!recoveryNeeded)throw new AppError('reloadFirst');
   if(progressSavePending&&!recoveryNeeded)
-   await persistProgress({...progress.backup(snapshotView()),localProject:true},'before-restore');
-  await persistProgress({...next,localProject:true},reason,{replaceCorrupt:recoveryNeeded});
+   await persistProgress({...progress.backup(snapshotView()),localProject:true},'before-restore',{unread:[...unreadCookies]});
+  await persistProgress({...next,localProject:true},reason,{replaceCorrupt:recoveryNeeded,unread:[...unreadCookies]});
   apply();
   saved();
  });
@@ -616,6 +655,7 @@ async function applyBackup(backup){
  const next=merged.backup({...backup.view,skein:backup.view?.skein??skeinSettings});
  await replaceProgress(next,'restore',()=>{
   applyView(progress.restore(next,{initial:Boolean(unavailableProgress)}));
+  hideCookieNotice();
   unavailableProgress=null;updateBackupControls();
   stale=false;recoveryNeeded=false;
   updateUI();updateCollection();clampView();requestDraw();
@@ -624,7 +664,9 @@ async function applyBackup(backup){
 }
 function bind(){
  celebrations=new MilestoneCelebration($('chartWrap'),{onReveal:value=>{if(celebrationReveal===value)return;celebrationReveal=value;requestDraw();}});
- const brand=document.querySelector('.brand');brand.onclick=openCollection;brand.onkeydown=e=>{if(progress.achievements.discovered&&['Enter',' '].includes(e.key)){e.preventDefault();openCollection();}};$('achievementNotice').onclick=openCollection;$('focusCollection').onclick=openCollection;
+ const brand=document.querySelector('.brand');brand.onclick=()=>openCollection();brand.onkeydown=e=>{if(progress.achievements.discovered&&['Enter',' '].includes(e.key)){e.preventDefault();openCollection();}};
+ $('achievementNotice').onclick=()=>openCollection(noticeId);
+ $('focusCollection').onclick=()=>openCollection();
  $('reviewNext').onclick=()=>{if(pointers.size)return;const candidates=[...progress.states.keys()].filter(i=>progress.states[i]===4);if(!candidates.length)return;const index=candidates.find(i=>i>Number($('reviewNext').dataset.last??-1))??candidates[0];$('reviewNext').dataset.last=index;chooseColor(pattern.cells[index]);setMode('pan');view.size=32;view.x=cw/2-(index%pattern.width+.5)*32;view.y=ch/2-(Math.floor(index/pattern.width)+.5)*32;clampView();requestDraw();info(t('comparePiece'),t('reviewHelp',{coordinates:t('coordinates',{x:fmt(index%pattern.width+1),y:fmt(Math.floor(index/pattern.width)+1)})}));};
  const supplementDialog=$('supplementDialog');
  let preparedSupplement=null;
@@ -780,7 +822,7 @@ function bind(){
  });
  document.addEventListener('visibilitychange',()=>{
   recordDiagnostic(document.hidden?'background':'foreground',{gesture:Boolean(progress.pending)});
-  if(document.hidden){celebrations?.dismiss();if(progress.pending||pointers.size){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save('background');}
+  if(document.hidden){hideCookieNotice();celebrations?.dismiss();if(progress.pending||pointers.size){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save('background');}
  });
  window.addEventListener('storage',e=>{if(e.key===key||e.key===projectStore.recoveryKey||e.key===null){recordDiagnostic('external-storage-change',{allKeys:e.key===null,missing:e.newValue===null,pending:progressSavePending});celebrations?.dismiss();clearTimeout(saveTimer);stale=true;recoveryNeeded=false;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
 }
@@ -888,6 +930,7 @@ async function start(){
  if(!await isProjectInstalled(pattern.id,projectInstance))throw new AppError('projectDeleteChanged');
  try{
   const savedView=progress.restore(await projectStore.load(currentPackage.progress),{initial:true});
+  unreadCookies=new Set(projectStore.unreadCookies);
   fitOnOpen=!projectStore.current&&savedView.size===undefined;
   recordDiagnostic('progress-loaded',{source:projectStore.pair?.head?'indexed-db':projectStore.current?'local-storage':'project-file',done:progress.counts().totalDone});
   if(savedView.color===undefined){

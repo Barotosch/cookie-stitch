@@ -21,11 +21,13 @@ Use **My projects → Import PDF** for clean, full-coverage KG-Chart colour char
 
 Open **••• → Skein calculator** from a project to see the DMC shopping list for the whole chart or the stitches still to do. Fabric and strand settings are saved with the project. New projects start at 18 ct. Estimates use [Lord Libidan's published stitch counts per skein](https://lordlibidan.com/how-many-stitches-can-you-get-out-of-a-8m-skein/) and cover cross stitches. For the verified Pulvis 18ct edition, the calculator uses the pattern's metre figures at 18 ct with two strands over one thread. Use **My projects → Import PDF** with the same original to add those figures to a previously installed project.
 
+When you earn a cookie, tap the cookie icon to open your collection. Tap an earned cookie to turn it over and see how you earned it. The badge counts unread cookies for this project on this device. Opening the collection keeps the count until you turn over a cookie. Tapping a single unlock notice opens its explanation directly.
+
 ## Where your work lives
 
 Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Use **Save backup** before clearing browser data or changing devices. On iPad, choose **Save to Files** when the share sheet opens. Suggested backup names include the project title and a local timestamp. Previous copies have a separate prefix. A full project backup includes the pattern and progress, and can be opened on another device through **My projects → Import backup**. If the project is already on the device, confirm before replacing its saved stitch progress. Exports of the previous local recovery point also contain the pattern. Under **Recovery**, you can download either copy directly without opening the share sheet. A save warning also offers a direct download of your current work.
 
-### Updating to 0.5.2
+### Updating from 0.5.1 or earlier
 
 Before updating, save a fresh backup from the device and browser you use for stitching. Close other Cookie Stitch windows. Opening the new app upgrades the local database. Older releases can no longer open that database. To return to an earlier release, use a separate browser profile with a compatible exported backup.
 

@@ -69,7 +69,58 @@ body.backstitch-mode .workspace-top .current-color,body.backstitch-mode .workspa
 
 #storageWarning{position:fixed;bottom:12px;left:12px;right:12px;z-index:1000;background:#fff2d6;color:#512b18;border:2px solid #a55828;border-radius:12px;padding:14px;box-shadow:0 4px 24px #0003}#storageWarning[hidden]{display:none}#emergencyBackup,#emergencyDownload{margin-left:12px;padding:10px;border:1px solid #714321;border-radius:8px;background:white;color:#512b18}
 
-.collection-ready{cursor:pointer;border-radius:10px}.collection-ready:focus-visible{outline:3px solid #c29156}.achievement-notice{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:90;background:#fff1d5;border:1px solid #bb8c49;border-radius:28px;padding:14px 20px;box-shadow:0 4px 20px #452a1922;max-width:90vw}.achievement-notice[hidden]{display:none}.achievement-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;max-height:55vh;overflow:auto}.achievement-card{display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px 8px;border:1px solid #eadbc7;border-radius:12px;text-align:center}.achievement-card span{font-size:32px}.achievement-card strong{font-size:12px;font-weight:500}
+.collection-ready{cursor:pointer;border-radius:10px}
+.collection-ready:focus-visible{outline:3px solid #c29156;outline-offset:2px}
+.brand-cookie{position:relative;display:block}
+.cookie-count{position:absolute;right:-7px;top:-7px;display:grid;place-items:center;min-width:22px;height:22px;padding:0 4px;color:#fffaf2;background:#963f22;border:2px solid #fffaf2;border-radius:20px;font:700 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:0;pointer-events:none}
+.cookie-count[hidden],.achievement-notice[hidden]{display:none}
+.achievement-notice{position:fixed;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:11px;text-align:left;background:#ffefc3;border:1px solid #b78633;border-radius:14px;padding:9px 14px;box-shadow:0 4px 20px #452a1922;max-width:min(330px,80vw);line-height:1.28}
+.achievement-notice>span:first-child{font-size:26px}
+.achievement-notice>span:last-child{font-size:22px;color:#794520}
+.achievement-notice small,.achievement-notice strong{display:block}
+.achievement-notice small{font-size:11px;color:#7e4f23;margin-bottom:1px}
+.achievement-notice strong{font-size:14px}
+.cookie-spark{pointer-events:none;position:absolute;z-index:4;transform:translate(-50%,-50%);border-radius:3px;box-shadow:0 0 0 2px #e6a51a,0 0 0 4px #fff3bd,0 0 15px 6px #f6b72eaa;animation:cookie-glow 820ms ease-out both}
+.cookie-spark i{position:absolute;color:#fff4b8;font:24px/1 sans-serif;text-shadow:0 1px 3px #884210,0 0 5px #f99f00;animation:cookie-twinkle 640ms ease-out both}
+.cookie-spark i:first-child{right:-20px;top:-23px}
+.cookie-spark i:nth-child(2){left:-17px;top:-12px;font-size:16px;animation-delay:80ms}
+.cookie-spark i:last-child{right:-19px;bottom:-13px;font-size:18px;animation-delay:140ms}
+@keyframes cookie-glow{0%{opacity:0}15%,55%{opacity:1}100%{opacity:0}}
+@keyframes cookie-twinkle{0%{transform:scale(.3)}45%{transform:scale(1.2) rotate(12deg)}100%{transform:scale(.7) translateY(-4px)}}
+#infoDialog:has(.achievement-grid){padding:clamp(16px,4vw,30px)}
+#infoDialog:has(.achievement-grid) h2{padding-right:30px;margin-bottom:8px}
+#infoDialog:has(.achievement-grid) p{margin:0 0 15px;color:#745438;line-height:1.45}
+.achievement-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-height:53dvh;overflow:auto;overscroll-behavior:contain;padding:3px}
+.achievement-card{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;min-height:144px;border-radius:14px;overflow-wrap:anywhere;text-align:center;line-height:1.35}
+.achievement-card strong{font-size:13px;font-weight:600}
+article.achievement-card{border:1px dashed #ddcdb9;color:#7e634b;padding:12px;background:#fcf6ec}
+article.achievement-card span{font-size:28px}
+article.achievement-card strong{font-weight:400}
+button.achievement-card{padding:0}
+.cookie-turn{display:grid;width:100%;flex:1;perspective:760px}
+/* Swap visible faces at the edge of the turn, including in WebKit. */
+.achievement-card[aria-pressed=true] .cookie-face:first-child{visibility:hidden;transform:rotateY(-180deg)}
+.achievement-card[aria-pressed=true] .cookie-back{visibility:visible;transform:rotateY(0)}
+.cookie-face{position:relative;grid-area:1/1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:18px 10px 12px;border:1px solid #e3cfb6;border-radius:14px;background:#fffdf8;transition:transform 340ms ease-in-out,visibility 0s 170ms;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.cookie-art{display:grid;place-items:center;font-size:35px;height:48px}
+.cookie-new{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:12px;font-size:11px;font-weight:600;background:#ffedbe;color:#714214}
+.cookie-hint{font-size:12px;color:#875122}
+.cookie-back{visibility:hidden;transform:rotateY(180deg);background:#fff0ce;border-color:#c99547;font-size:13px;padding:13px;gap:9px}
+.cookie-back strong{color:#794316}
+@media(max-width:600px){
+ .achievement-notice{max-width:calc(100vw - 120px);top:7px;gap:7px;padding:7px 10px}
+ .achievement-notice strong{font-size:12px}
+ .achievement-notice>span:first-child{font-size:21px}
+ .achievement-grid{gap:7px}
+ .cookie-face{padding:19px 8px 10px}
+ .cookie-back{padding:10px}
+ .cookie-new{top:4px;right:4px;font-size:10px}
+}
+@media(prefers-reduced-motion:reduce){
+ .cookie-face{transition:none}
+ .cookie-spark{display:none}
+}
+
 
 #appShell[hidden],.local-import[hidden]{display:none!important}.local-import{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:30px;text-align:center;background:#fbf6ed}.local-import h1{font-family:Georgia,serif;font-weight:400;font-size:30px}.local-import p{line-height:1.7;color:#856a56}.local-small{font-size:12px}#offlineStatus{position:fixed;bottom:4px;left:8px;font-size:9px;color:#735b43;z-index:2;background:#fbf6eddb;padding:3px 6px;border-radius:4px;max-width:75vw;pointer-events:none}
 

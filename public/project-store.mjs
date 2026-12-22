@@ -1,7 +1,7 @@
-import {AppError} from './i18n.mjs?v=0.5.2';
-import {Progress} from './progress.mjs?v=0.5.2';
-import {LocalProjects,samePair} from './local-project.mjs?v=0.5.2';
-import {packProgress,unpackProgress,checkLegacyFields} from './compact-progress.mjs?v=0.5.2';
+import {AppError} from './i18n.mjs?v=0.5.3';
+import {Progress} from './progress.mjs?v=0.5.3';
+import {LocalProjects,samePair} from './local-project.mjs?v=0.5.3';
+import {packProgress,unpackProgress,checkLegacyFields} from './compact-progress.mjs?v=0.5.3';
 
 export class StorageConflict extends AppError {
  constructor(){super('storageConflict');}
@@ -83,8 +83,16 @@ export class ProjectStore {
   if(this.previousError)throw new AppError('recoveryVerify');
   return this.previous;
  }
- async write(current,previous){
+ // Read state belongs to this installation. Keep it in the same transaction
+ // as progress, outside the compact records and portable project backups.
+ get unreadCookies(){
+  const unread=this.pair?.head?.unread;
+  if(!Array.isArray(unread)||!this.current?.achievements?.discovered)return [];
+  return this.current.achievements.unlocked.filter(id=>unread.includes(id));
+ }
+ async write(current,previous,unread=[]){
   const head={instance:this.instance,revision:crypto.randomUUID(),hasPrevious:previous!==undefined||this.previousError};
+  if(unread.length)head.unread=unread;
   this.pair=await this.projects.progressPair(this.pattern.id,this.instance,pair=>{
    if(!this.lockHeld)throw new AppError('lockedSave');
    this.checkLegacy();
@@ -103,20 +111,20 @@ export class ProjectStore {
   const previousBytes=previous?await convert(this.pattern,previous):undefined;
   await this.write(currentBytes,previousBytes);
  }
- async save(data,{replaceCorrupt=false}={}){
+ async save(data,{replaceCorrupt=false,unread=this.unreadCookies}={}){
   if(!this.lockHeld)throw new AppError('lockedSave');
   if(!this.pair)throw new StorageConflict();
   if(this.damaged&&!replaceCorrupt)throw new AppError('missingProgress');
   await this.migrate();
   const validator=new Progress(this.pattern);
-  const next=validator.decode(data).next;
+  const {next,incoming}=validator.decode(data);
   // A change of colour, view or achievements alone never rotates recovery.
   const rotate=this.current&&different(validator.decode(this.current).next,next);
   const bytes=await packProgress(this.pattern,data);
   let previous=rotate?this.pair.current:this.pair.previous;
   if(!this.pair.head&&this.previous&&!this.previousError)
    previous=await convert(this.pattern,this.previous);
-  await this.write(bytes,previous);
+  await this.write(bytes,previous,incoming.unlocked.filter(id=>unread.includes(id)));
   if(rotate){this.previous=this.current;this.previousError=false;}
   this.current=data;
   this.damaged=false;

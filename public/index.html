@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#fbf6ed"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cookie Stitch">
 <meta name="description" content="Find colours, park threads and keep going one stitch at a time." data-i18n-content="metaDescription">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="cookie-icon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="cookie-icon-180.png" sizes="180x180">
-<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.5.2">
+<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.5.3">
 </head>
 <body>
 <section id="importPanel" class="local-import" aria-labelledby="welcomeTitle">
@@ -13,7 +13,7 @@
   <img class="welcome-logo" src="cookie-icon-192.png" width="112" height="112" alt="">
   <h1 id="welcomeTitle">Cookie Stitch</h1>
   <p class="welcome-tagline">ONE LITTLE STITCH AT A TIME</p>
-  <span class="welcome-version">Version 0.5.2</span>
+  <span class="welcome-version">Version 0.5.3</span>
   <div id="welcomeProject" class="welcome-project" hidden>
    <div class="eyebrow" data-i18n="welcomeProjectLabel">YOUR PROJECT</div><h2 id="welcomeProjectTitle"></h2>
    <div class="welcome-progress-track"><div id="welcomeProgressFill"></div></div>
@@ -37,7 +37,7 @@
 
 <div class="app-shell" id="appShell" hidden>
 <header class="app-header">
- <div class="brand" aria-label="Cookie Stitch"><img class="brand-icon" src="cookie-icon-192.png" width="44" height="44" alt=""><span class="brand-wordmark">Cookie Stitch<span class="brand-caption">ONE LITTLE STITCH AT A TIME</span></span></div>
+ <div class="brand" aria-label="Cookie Stitch"><span class="brand-cookie"><img class="brand-icon" src="cookie-icon-192.png" width="44" height="44" alt=""><span id="brandUnread" class="cookie-count" aria-hidden="true" hidden></span></span><span class="brand-wordmark">Cookie Stitch<span class="brand-caption">ONE LITTLE STITCH AT A TIME</span></span></div>
  <span class="header-divider"></span><div class="project-heading"><h1 data-i18n="projectHeading">Your project</h1><span data-i18n="localDevice">On this device</span></div>
  <div class="header-right"><span id="saveStatus" class="save-status" role="status" data-i18n="loading">Loading …</span><button class="icon-button" id="helpButton" aria-label="Open help" data-i18n-aria-label="helpOpen" title="Help" data-i18n-title="help">?</button><button class="subtle-button" id="backupButton" data-i18n="backup">↓ Save backup</button><button class="icon-button" id="menuButton" aria-expanded="false" aria-controls="projectMenu" aria-label="Open project menu" data-i18n-aria-label="projectMenuOpen" title="Project menu" data-i18n-title="projectMenu">•••</button></div>
 </header>
@@ -63,7 +63,7 @@
   </section>
   <div class="tools-row"><div class="mode-tools" role="group" aria-label="Tool" data-i18n-aria-label="tool"><button data-mode="pan" class="active" aria-pressed="true"><span>✥</span><span data-i18n="pan">Move</span></button><button data-mode="park" aria-pressed="false"><span>⚑</span><span data-i18n="park">Park thread</span></button><button data-mode="done" aria-pressed="false"><span>✓</span><span data-i18n="done">Mark done</span></button><button data-mode="erase" aria-pressed="false"><span>⌫</span><span data-i18n="erase">Correct</span></button><button data-mode="backstitch" aria-pressed="false" hidden><span aria-hidden="true">╱</span><span data-i18n="backstitch">Backstitch</span></button></div><div class="history-tools"><button class="icon-button" id="undo" aria-label="Undo" data-i18n-aria-label="undo" title="Undo (⌘Z)" data-i18n-title="undoTitle" disabled>↶</button><button class="icon-button" id="redo" aria-label="Redo" data-i18n-aria-label="redo" title="Redo (⌘⇧Z)" data-i18n-title="redoTitle" disabled>↷</button></div></div>
   <div class="chart-wrap" id="chartWrap"><canvas id="chart" tabindex="0" aria-label="Interactive stitch pattern. In Move mode, tap a stitch to pick its colour. Use Park thread to park a thread or Mark done to mark finished stitches." data-i18n-aria-label="chartAria"></canvas><div id="loading" class="loading"><span class="loading-spinner"></span><span data-i18n="preparing">Preparing your pattern …</span></div>
-   <button id="focusCollection" class="focus-collection" aria-label="Open your cookie collection" data-i18n-aria-label="collectionOpen" title="Your cookie collection" data-i18n-title="collection" hidden><span aria-hidden="true">🍪</span></button>
+   <button id="focusCollection" class="focus-collection" aria-label="Open your cookie collection" data-i18n-aria-label="collectionOpen" title="Your cookie collection" data-i18n-title="collection" hidden><span aria-hidden="true">🍪</span><span id="focusUnread" class="cookie-count" aria-hidden="true" hidden></span></button>
    <button id="resolveProgress" class="review-next" data-i18n="checkProgress" hidden>Check progress</button>
    <button id="reviewNext" class="review-next" hidden></button>
    <button id="focusToggle" class="focus-toggle" aria-pressed="false" title="Hide controls (F)" data-i18n-title="focusHide"><span aria-hidden="true">⤢</span><span id="focusLabel" data-i18n="focus">Focus</span></button>
@@ -210,7 +210,10 @@
 </div>
 <input type="file" id="restoreInput" hidden>
 <div id="storageWarning" role="alert" hidden><span data-i18n="saveWarning">Your latest changes could not be saved. Back them up to a file now.</span> <button id="emergencyBackup" data-i18n="saveNow">Back up now</button> <button id="emergencyDownload" data-i18n="backupDownloadTitle">Download backup</button></div>
-<button id="achievementNotice" class="achievement-notice" role="status" hidden></button>
+<button id="achievementNotice" class="achievement-notice" hidden>
+ <span aria-hidden="true">🍪</span><span><small data-i18n="cookieUnlocked">New cookie</small><strong id="cookieName"></strong></span><span aria-hidden="true">›</span>
+</button>
+<span id="cookieAnnouncement" class="milestone-announcement" role="status" aria-atomic="true"></span>
 <div id="toast" role="status" class="toast" hidden></div>
-<script type="module" src="app.mjs?v=0.5.2"></script>
+<script type="module" src="app.mjs?v=0.5.3"></script>
 </body></html>
