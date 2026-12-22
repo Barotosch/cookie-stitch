@@ -1,6 +1,7 @@
-import {AppError,parseJson} from './i18n.mjs?v=0.5.1';
-import {Progress} from './progress.mjs?v=0.5.1';
-import {safeSkeinSettings} from './skein-calculator.mjs?v=0.5.1';
+import {AppError,parseJson} from './i18n.mjs?v=0.5.2';
+import {fileAchievements} from './achievements.mjs?v=0.5.2';
+import {Progress} from './progress.mjs?v=0.5.2';
+import {safeSkeinSettings} from './skein-calculator.mjs?v=0.5.2';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -74,6 +75,7 @@ export function validateProject(pkg){
 
 export function exportProject(pkg,progress){
  const normalized=validateProject({...pkg,progress});
+ normalized.progress.achievements=fileAchievements(normalized.progress.achievements);
  const content=JSON.stringify(normalized);
  if(new Blob([content]).size>MAX_FILE_BYTES)throw new AppError('exportLimit');
  return content;
@@ -111,16 +113,88 @@ export function sameBackupTemplate(installed,incoming,{images=true}={}){
  return JSON.stringify(chart(installed))===JSON.stringify(chart(incoming));
 }
 
+function sameBytes(a,b){
+ if(a===b)return true;
+ if(!(a instanceof Uint8Array)||!(b instanceof Uint8Array)||a.length!==b.length)return false;
+ for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+ return true;
+}
+export function samePair(a,b){
+ return JSON.stringify(a.head)===JSON.stringify(b.head)&&sameBytes(a.current,b.current)&&sameBytes(a.previous,b.previous);
+}
+
 export class LocalProjects {
  constructor(idb=globalThis.indexedDB){this.idb=idb;}
  open(onCreated){return new Promise((resolve,reject)=>{
-  const req=this.idb.open('cookie-stitch-local-projects',1);
-  let created=false;
-  req.onupgradeneeded=event=>{created=event.oldVersion===0;req.result.createObjectStore('templates',{keyPath:'id'});req.result.createObjectStore('settings');};
-  req.onsuccess=()=>{if(created)onCreated?.();resolve(req.result);};
+  // Older clients explicitly open v1. Reject a downgrade before they can
+  // mistake the untouched localStorage copy for the current progress.
+  const req=this.idb.open('cookie-stitch-local-projects',2);
+  let created=false,blocked=false;
+  req.onupgradeneeded=event=>{
+   if(blocked){req.transaction.abort();return;}
+   created=event.oldVersion===0;
+   if(created){
+    req.result.createObjectStore('templates',{keyPath:'id'});
+    req.result.createObjectStore('settings');
+   }
+   // Confirm the installation on every write without cloning a large
+   // template. Deletion tombstones have no pkg and leave this index.
+   req.transaction.objectStore('templates').createIndex('installation',['id','instance','pkg.pattern.id']);
+   req.result.createObjectStore('progress');
+  };
+  req.onsuccess=()=>{
+   const db=req.result;
+   if(blocked){db.close();return;}
+   db.onversionchange=()=>db.close();
+   if(created)onCreated?.();
+   resolve(db);
+  };
   req.onerror=()=>reject(new AppError('noProjectStorage'));
-  req.onblocked=()=>reject(new AppError('blockedProjectStorage'));
+  req.onblocked=()=>{blocked=true;reject(new AppError('blockedProjectStorage'));};
  });}
+ // All async encoding happens outside this transaction. The callback may
+ // compare and replace a pair synchronously while the installation is pinned.
+ async progressPair(id,instance,replace){
+  const db=await this.open();
+  try{return await new Promise((resolve,reject)=>{
+   const tx=db.transaction(['templates','settings','progress'],replace?'readwrite':'readonly',{durability:'strict'});
+   const settings=tx.objectStore('settings'),progress=tx.objectStore('progress');
+   const templates=tx.objectStore('templates');
+   const indexed=replace&&typeof instance==='string';
+   const template=indexed?templates.index('installation').getKey([id,instance,id]):templates.get(id);
+   let failure,result;
+   const abort=error=>{failure=error;tx.abort();};
+   function read(callback){
+    const head=settings.get('progress:'+id),current=progress.get(id),previous=progress.get(id+':previous');
+    previous.onsuccess=()=>{
+     try{callback({head:head.result,current:current.result,previous:previous.result});}
+     catch(error){abort(error);}
+    };
+   }
+   read(pair=>{
+    const installed=template.result;
+    // A confirmed backup can repair a broken package. Read-only inspection
+    // still pins the library key and instance before that repair.
+    if(indexed?installed!==id:!installed||installed.deleting||installed.instance!==instance||
+       (replace&&installed.pkg?.pattern?.id!==id))
+     throw new AppError('projectDeleteChanged');
+    result=pair;
+    if(!replace)return;
+    const next=replace(pair);
+    progress.put(next.current,id);
+    if(next.previous!==undefined)progress.put(next.previous,id+':previous');
+    settings.put(next.head,'progress:'+id);
+    // Compare the actual structured clones before commit so even a failed
+    // readback rolls back both records and the migration marker.
+    read(stored=>{
+     if(!samePair(stored,next))throw new AppError('saveVerify');
+     result=stored;
+    });
+   });
+   tx.oncomplete=()=>resolve(result);
+   tx.onabort=()=>reject(failure??tx.error??new AppError('saveVerify'));
+  });}finally{db.close();}
+ }
  async load(report){
   let databaseCreated=false;
   const db=await this.open(()=>{databaseCreated=true;});
@@ -228,7 +302,7 @@ export class LocalProjects {
     tx.onabort=()=>reject(failure);
    });
    await new Promise((resolve,reject)=>{
-    const tx=db.transaction('templates','readwrite');
+    const tx=db.transaction(['templates','settings','progress'],'readwrite');
     const templates=tx.objectStore('templates'),record=templates.get(id);
     let failure=new AppError('projectDeleteFailed');
     record.onsuccess=()=>{
@@ -237,6 +311,9 @@ export class LocalProjects {
      }
      try{
       clearProgress();
+      tx.objectStore('progress').delete(id);
+      tx.objectStore('progress').delete(id+':previous');
+      tx.objectStore('settings').delete('progress:'+id);
       templates.delete(id);
      }catch(error){failure=error;tx.abort();}
     };
@@ -256,6 +333,14 @@ export class LocalProjects {
     if(repairInstance!==undefined&&(!old.result||(old.result.instance??null)!==repairInstance))throw new AppError('projectDeleteChanged');
     if(old.result&&repairInstance===undefined&&!sameTemplate(validateProject(old.result.pkg),pkg))throw new AppError('projectMismatch');
     const instance=old.result&&repairInstance===undefined?old.result.instance:crypto.randomUUID();
+    if(repairInstance!==undefined){
+     const settings=tx.objectStore('settings'),key='progress:'+pkg.pattern.id,head=settings.get(key);
+     head.onsuccess=()=>{
+      if(head.result===undefined)return;
+      if(head.result?.instance!==old.result.instance){failure=new AppError('projectDeleteChanged');tx.abort();return;}
+      settings.put({...head.result,instance},key);
+     };
+    }
     store.put({id:pkg.pattern.id,pkg,instance});
     if(activate)tx.objectStore('settings').put(pkg.pattern.id,'active');
    }catch(error){failure=error;tx.abort();}};

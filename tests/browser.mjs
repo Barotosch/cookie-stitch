@@ -47,13 +47,28 @@ async function open(page){
  await page.waitForSelector('#chart');
 }
 async function saved(page,done,parked=[]){
- await page.waitForFunction(([key,done,parked])=>{
-  const data=JSON.parse(localStorage.getItem(key));
+ await page.waitForFunction(async({pattern,done,parked})=>{
+  const script=document.querySelector('script[type="module"][src]');
+  const moduleUrl=new URL('compact-progress.mjs',script.src);
+  moduleUrl.search=new URL(script.src).search;
+  const {unpackProgress}=await import(moduleUrl);
+  const bytes=await new Promise((resolve,reject)=>{
+   const request=indexedDB.open('cookie-stitch-local-projects',2);
+   request.onsuccess=()=>{
+    const db=request.result,read=db.transaction('progress').objectStore('progress').get(pattern.id);
+    read.onsuccess=()=>resolve(read.result);
+    read.onerror=()=>reject(read.error);
+    db.close();
+   };
+   request.onerror=()=>reject(request.error);
+  });
+  const data=bytes&&await unpackProgress(pattern,bytes);
   return data&&JSON.stringify(data.done)===JSON.stringify(done)&&JSON.stringify(data.parked)===JSON.stringify(parked);
- },[key,done,parked]);
+ },{pattern:fixture.pattern,done,parked});
 }
 async function download(page,id){
  const [file]=await Promise.all([page.waitForEvent('download'),page.click('#'+id)]);
+ assert.ok(file.suggestedFilename().includes('Synthetic-template-'));
  return validateProject(JSON.parse(await readFile(await file.path(),'utf8')));
 }
 test('WebKit renders the grid, filters colours, parks, corrects and saves the real workspace',async t=>{
@@ -161,10 +176,10 @@ for(const damaged of [false,true])test('WebKit requires confirmed recovery for '
 test('WebKit still exports real unsaved edits after a quota failure during first open',async t=>{
  const page=await install(t,{...fixture,progress:{...fixture.progress,view}});
  await page.evaluate(key=>{
-  const set=Storage.prototype.setItem;
-  Storage.prototype.setItem=function(name,value){
-   if(name===key)throw new DOMException('Storage full','QuotaExceededError');
-   return set.call(this,name,value);
+  const put=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(...args){
+   if(this.name==='progress')throw new DOMException('Storage full','QuotaExceededError');
+   return put.apply(this,args);
   };
  },key);
  await open(page);
@@ -190,62 +205,122 @@ test('WebKit keeps the previous copy after a restore followed by a colour choice
  await page.click('#confirmRestore');
  await saved(page,[]);
  await page.click('#palette [data-color="1"]');
- await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).achievements.seenColors.includes(1),key);
- assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k+':previous-valid')).done,key),[0,2,4]);
+ await page.waitForFunction(()=>document.querySelector('#saveStatus').textContent.includes('Saved on this device'));
+ await page.click('#menuButton');
+ await page.click('#projectRecovery summary');
+ assert.deepEqual((await download(page,'directRecovery')).progress.done,[0,2,4]);
+ await page.click('#menuButton');
+ await page.click('#projectRecovery summary');
+ assert.ok((await download(page,'directBackup')).progress.achievements.seenColors.includes(1));
 });
 
-test('WebKit round trips two compact records in a disposable database without migrating the workspace',async t=>{
+test('WebKit migrates both legacy copies, aborts a rotation and rejects a downgrade',async t=>{
  const page=await install(t);
+ const legacy=[{...fixture.progress,view},empty.progress].map(record=>JSON.stringify(record));
+ await page.evaluate(({key,legacy})=>{
+  localStorage.setItem(key,legacy[0]);
+  localStorage.setItem(key+':previous-valid',legacy[1]);
+ },{key,legacy});
+ await page.reload();
+ await page.waitForSelector('#continueProject');
+ assert.match(await page.textContent('#welcomeProgressText'),/^3 of 120/);
  await open(page);
- await saved(page,[]);
+ await saved(page,[0,2,4],[1]);
+ await page.click('#menuButton');
+ await page.click('#projectRecovery summary');
+ assert.deepEqual((await download(page,'directRecovery')).progress.done,[]);
+ await page.click('#menuButton');
+ await page.evaluate(()=>{
+  const put=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(...args){
+   const req=put.apply(this,args);
+   if(this.name==='progress')req.onsuccess=()=>{if(this.transaction.error===null)this.transaction.abort();};
+   return req;
+  };
+ });
+ await page.click('.tools-row [data-mode="done"]');
+ await page.locator('#chart').tap({position:{x:348,y:121}});
+ await page.waitForSelector('#storageWarning');
+ await saved(page,[0,2,4],[1]);
+ assert.deepEqual((await download(page,'emergencyDownload')).progress.done,[0,2,4,6]);
+ assert.deepEqual(await page.evaluate(key=>[localStorage.getItem(key),localStorage.getItem(key+':previous-valid')],key),legacy);
+ assert.equal(await page.evaluate(()=>new Promise(resolve=>{
+  const req=indexedDB.open('cookie-stitch-local-projects',1);
+  req.onerror=()=>resolve(req.error.name);
+  req.onsuccess=()=>{req.result.close();resolve('unexpected success');};
+ })), 'VersionError');
+ await page.reload();
+ await open(page);
+ assert.match(await page.textContent('#totalCount'),/^3 of 120/);
+ await page.click('#menuButton');
+ await page.click('#projectRecovery summary');
+ assert.deepEqual((await download(page,'directRecovery')).progress.done,[]);
+});
+
+test('WebKit refuses a stale backup in a second window after the editor commits',async t=>{
+ const editor=await install(t);
+ await open(editor);
+ await saved(editor,[]);
+ await editor.waitForFunction(()=>document.querySelector('#saveStatus').textContent.includes('Saved on this device'));
+ const viewer=await editor.context().newPage();
+ viewer.setDefaultTimeout(7500);
+ await viewer.goto(url);
+ await open(viewer);
+ await viewer.click('#infoDialog .dialog-ok');
+ assert.match(await viewer.textContent('#saveStatus'),/View only/);
+ await editor.click('.tools-row [data-mode="done"]');
+ await editor.locator('#chart').tap({position:{x:156,y:121}});
+ await saved(editor,[0]);
+ const downloads=[];
+ viewer.on('download',file=>downloads.push(file.suggestedFilename()));
+ await viewer.click('#backupButton');
+ await viewer.waitForFunction(()=>document.querySelector('#saveStatus').textContent.includes('reload'));
+ assert.deepEqual(downloads,[]);
+});
+
+test('WebKit still rescues the loaded legacy main when IndexedDB fails during migration',async t=>{
+ const page=await install(t);
+ await page.evaluate(({key,progress})=>{
+  localStorage.setItem(key,JSON.stringify(progress));
+  const put=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(...args){
+   if(this.name==='progress'){
+    IDBFactory.prototype.open=()=>{throw new Error('Database offline');};
+    throw new DOMException('Full','QuotaExceededError');
+   }
+   return put.apply(this,args);
+  };
+ },{key,progress:fixture.progress});
+ await open(page);
+ await page.waitForSelector('#infoDialog[open]');
+ assert.match(await page.textContent('#dialogContent'),/original progress is unchanged/);
+ await page.click('#infoDialog .dialog-ok');
+ assert.match(await page.textContent('#saveStatus'),/View only/);
+ assert.deepEqual((await download(page,'emergencyDownload')).progress.done,fixture.progress.done);
+ assert.deepEqual(await page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key),fixture.progress);
+});
+
+test('WebKit reveals the heart once at 42 stitches, then retains it in the collection after undo and restart',async t=>{
+ const done=Array.from({length:41},(_,i)=>i+1);
+ const page=await install(t,{...empty,progress:{...empty.progress,done}});
+ await open(page);
+ assert.equal(await page.isVisible('.milestone-panel'),false);
  await page.click('.tools-row [data-mode="done"]');
  await page.locator('#chart').tap({position:{x:156,y:121}});
- await saved(page,[0]);
- await page.waitForFunction(()=>navigator.serviceWorker.controller&&document.querySelector('#offlineStatus').textContent.includes('ready for offline'));
- offline=true;
- try{
-  const result=await page.evaluate(async({key,pattern})=>{
-   const readWorkspace=()=>[key,key+':previous-valid'].map(k=>JSON.parse(localStorage.getItem(k)));
-   const before=readWorkspace();
-   const script=document.querySelector('script[type="module"][src]');
-   const moduleUrl=new URL('compact-progress.mjs',script.src);
-   moduleUrl.search=new URL(script.src).search;
-   const {packProgress,unpackProgress}=await import(moduleUrl);
-   const records=await Promise.all(before.map(data=>packProgress(pattern,data)));
-
-   // This database exists only in this test's Playwright context.
-   const db=await new Promise((resolve,reject)=>{
-    const req=indexedDB.open('compact-test-only',1);
-    req.onupgradeneeded=()=>req.result.createObjectStore('snapshots');
-    req.onsuccess=()=>resolve(req.result);
-    req.onerror=()=>reject(req.error);
-   });
-   const write=(values,abort)=>new Promise((resolve,reject)=>{
-    const tx=db.transaction('snapshots','readwrite');
-    tx.oncomplete=()=>resolve('committed');
-    tx.onabort=()=>abort&&!tx.error?resolve('aborted'):reject(tx.error);
-    const store=tx.objectStore('snapshots');
-    const first=store.put(values[0],'current');
-    if(abort)first.onsuccess=()=>tx.abort();
-    else store.put(values[1],'previous');
-   });
-   try{
-    const committed=await write(records,false);
-    const aborted=await write([records[1],records[0]],true);
-    const stored=await new Promise((resolve,reject)=>{
-     const tx=db.transaction('snapshots');
-     const reads=['current','previous'].map(name=>tx.objectStore('snapshots').get(name));
-     tx.oncomplete=()=>resolve(reads.map(req=>req.result));
-     tx.onabort=()=>reject(tx.error);
-    });
-    const decoded=await Promise.all(stored.map(record=>unpackProgress(pattern,record)));
-    return {before,committed,aborted,decoded,after:readWorkspace()};
-   }finally{db.close();}
-  },{key,pattern:fixture.pattern});
-  assert.equal(result.committed,'committed');
-  assert.equal(result.aborted,'aborted');
-  assert.deepEqual(result.before.map(record=>record.done),[[0],[]]);
-  assert.deepEqual(result.decoded,result.before);
-  assert.deepEqual(result.after,result.before);
- }finally{offline=false;}
+ await page.waitForSelector('.milestone-panel');
+ assert.equal(await page.textContent('.milestone-name'),'The answer is love');
+ assert.equal(await page.textContent('.milestone-kicker'),'42 stitches');
+ assert.ok(await page.locator('.milestone-cookie').evaluate(canvas=>{
+  const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+  return pixels.some((channel,i)=>i%4===0&&channel===169&&pixels[i+1]===40&&pixels[i+2]===70);
+ }));
+ await saved(page,[0,...done]);
+ await page.click('#undo');
+ await saved(page,done);
+ await page.reload();
+ await open(page);
+ assert.equal(await page.isVisible('.milestone-panel'),false);
+ assert.match(await page.textContent('#totalCount'),/^41 of 120/);
+ await page.click('.brand.collection-ready');
+ await page.waitForSelector('canvas[data-milestone="stitches-42"]');
 });

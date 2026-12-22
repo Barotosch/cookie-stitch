@@ -1,7 +1,6 @@
-// Storage preparation only. Neither the workspace nor ProjectStore calls this codec.
-import {Progress} from './progress.mjs?v=0.5.1';
-import {validateAchievements} from './achievements.mjs?v=0.5.1';
-import {AppError} from './i18n.mjs?v=0.5.1';
+import {Progress} from './progress.mjs?v=0.5.2';
+import {validateAchievements} from './achievements.mjs?v=0.5.2';
+import {AppError} from './i18n.mjs?v=0.5.2';
 
 // CSP, storage revision, uint32 big-endian metadata length, UTF-8 metadata,
 // one byte per cell in row order, then SHA-256 binding the payload to the chart.
@@ -52,7 +51,7 @@ function metadata(pattern, backup, {incoming, view}) {
 
 // The JSON reader tolerates fields introduced after a file's stated version.
 // A migration may never report success after silently discarding that work.
-function checkLegacyFields(backup) {
+export function checkLegacyFields(backup) {
   const absentOrEmpty = list => list === undefined || (Array.isArray(list) && list.length === 0);
   if (backup.version < 2 && !absentOrEmpty(backup.parked)) throw invalid();
   if (backup.version < 3 && backup.achievements !== undefined) {

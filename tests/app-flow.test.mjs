@@ -6,12 +6,21 @@ import vm from 'node:vm';
 import {celebrationFor,drawMilestoneCookie} from '../public/celebrations.mjs';
 import {Progress,supplementProgress} from '../public/progress.mjs';
 import {availableRules,updateAchievements} from '../public/achievements.mjs';
-import {ProjectStore,StorageConflict} from '../public/project-store.mjs';
+import {ProjectStore as RealStore,StorageConflict} from '../public/project-store.mjs';
 import {exportProject,minimapRect,validateProject,sameBackupTemplate,readBackupFile} from '../public/local-project.mjs';
 import * as i18n from '../public/i18n.mjs';
 import {diagnosticError,fileTimestamp} from '../public/diagnostics.mjs';
 import {calculateSkeins,defaultSkeinSettings,fabricCounts} from '../public/skein-calculator.mjs';
 import {fixture} from './fixture.mjs';
+// Small async test double for the UI-only tests. The real database is
+// exercised in storage-safety, backup-import-flow and WebKit.
+class ProjectStore extends RealStore{
+ async load(initial){
+  try{return this.legacy?JSON.parse(this.legacy):initial;}
+  catch(error){this.damaged=true;throw error;}
+ }
+ async save(data){this.storage.setItem(this.key,JSON.stringify(data));}
+}
 const source=readFileSync(new URL('../public/app.mjs',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace(/bindLanguage\('welcomeLanguage'\);\s*prepareOffline\(\);\s*start\(\);\s*$/,'');
 const pattern={id:'ui-test',sourceHash:'a'.repeat(64),width:2,height:2,cells:[0,1,0,1],palette:[{dmc:'310',hex:'#000000',count:2},{dmc:'300',hex:'#b37b33',count:2}]};
 function setup(overrides={}){
@@ -45,7 +54,7 @@ test('the project menu opens the skein calculator and saves fabric settings inde
  assert.equal(copied,'DMC 300 · 1 skein');
  nodes.get('skeinFabricCount').value='14';
  nodes.get('skeinFabricCount').onchange();
- vm.runInContext('save();',context);
+ await vm.runInContext('save();',context);
  const saved=JSON.parse(storage.getItem('stichzeit:'+pattern.id));
  assert.deepEqual(saved.done,[0,2]);
  assert.deepEqual(saved.parked,[3]);
@@ -82,7 +91,7 @@ test('a project with backstitch labels its displayed completion as cross stitche
  vm.runInContext('nextColor()',context);
  assert.equal(nodes.get('toast').textContent,'All cross stitches are done!');
 });
-test('backstitch mode counts taps, ignores drag, pinch and ambiguous hits, and saves independently',()=>{
+test('backstitch mode counts taps, ignores drag, pinch and ambiguous hits, and saves independently',async()=>{
  const {context,nodes,storage}=setup();
  vm.runInContext(`pattern.backstitches=[{x1:0,y1:0,x2:2,y2:0,color:0},{x1:1,y1:0,x2:1,y2:2,color:0}];
   progress=new Progress(pattern);projectStore=new ProjectStore(localStorage,pattern);cw=800;ch=600;bind();setMode('backstitch');`,context);
@@ -99,7 +108,7 @@ test('backstitch mode counts taps, ignores drag, pinch and ambiguous hits, and s
  tap(line);
  assert.equal(nodes.get('backstitchCount').textContent,'1 of 2 backstitch sections done');
  nodes.get('backstitchStrands').onchange({target:{value:'2'}});
- vm.runInContext('save();',context);
+ await vm.runInContext('save();',context);
  const saved=JSON.parse(storage.getItem('stichzeit:'+pattern.id));
  assert.deepEqual(saved.done,[]);
  assert.deepEqual(saved.backstitchDone,['0:0:0:2:0']);
@@ -108,28 +117,28 @@ test('backstitch mode counts taps, ignores drag, pinch and ambiguous hits, and s
  nodes.get('undo').onclick();assert.equal(nodes.get('backstitchCount').textContent,'0 of 2 backstitch sections done');
  nodes.get('redo').onclick();assert.equal(nodes.get('backstitchCount').textContent,'1 of 2 backstitch sections done');
 });
-test('diagnostics distinguish a committed edit, a failed save and a verified retry',()=>{
+test('diagnostics distinguish a committed edit, a failed save and a verified retry',async()=>{
  const diagnostics=[];
  const {context,storage}=setup({recordDiagnostic:(event,details)=>diagnostics.push([event,details])});
  vm.runInContext(`projectStore=new ProjectStore(localStorage,pattern);progress.states[0]=2;changedProgress('paint');`,context);
  const setItem=storage.setItem;
  storage.setItem=()=>{throw new Error('test write failure');};
- vm.runInContext(`save('background');`,context);
+ await vm.runInContext(`save('background');`,context);
  assert.equal(storage.getItem('stichzeit:'+pattern.id),null);
  storage.setItem=setItem;
- vm.runInContext(`save('background');`,context);
+ await vm.runInContext(`save('background');`,context);
  assert.deepEqual(diagnostics.map(([event])=>event),['progress-awaiting-save','save-failed','save-verified']);
  assert.equal(diagnostics[1][1].pending,true);
  assert.equal(diagnostics[2][1].done,1);
  assert.deepEqual(JSON.parse(storage.getItem('stichzeit:'+pattern.id)).done,[0]);
 });
-test('a quota error frees diagnostic space before retrying a progress write once',()=>{
+test('a quota error frees diagnostic space before retrying a progress write once',async()=>{
  const diagnostics=[];
  const {context,storage}=setup({recordDiagnostic:event=>diagnostics.push(event),releaseDiagnosticStorage:()=>{storage.setItem=setItem;return true;}});
  vm.runInContext(`projectStore=new ProjectStore(localStorage,pattern);progress.states[0]=2;changedProgress('paint');`,context);
  const setItem=storage.setItem;
  storage.setItem=()=>{throw new DOMException('quota','QuotaExceededError');};
- vm.runInContext(`save('background');`,context);
+ await vm.runInContext(`save('background');`,context);
  assert.deepEqual(diagnostics,['progress-awaiting-save','save-retry-after-quota','save-verified']);
  assert.deepEqual(JSON.parse(storage.getItem('stichzeit:'+pattern.id)).done,[0]);
 });
@@ -143,10 +152,10 @@ test('lock failure shows a readable explanation and never seeds browser progress
  const started=vm.runInContext('start()',context);await new Promise(resolve=>setImmediate(resolve));nodes.get('continueProject').onclick();await started;
  assert.match(paragraph.textContent,/another window/);assert.equal(nodes.get('importPanel').hidden,true);assert.equal(nodes.get('saveStatus').textContent,'View only in this window');assert.equal(storage.getItem('stichzeit:'+pattern.id),null);
 });
-test('restore writes merged earned achievements immediately and remains undoable',()=>{
+test('restore writes merged earned achievements immediately and remains undoable',async()=>{
  const {context,nodes,storage}=setup();
  vm.runInContext(`projectStore=new ProjectStore(localStorage,pattern);progress.states[0]=2;updateAchievements(progress,{ownAction:true});projectStore.save(progress.backup());restoredBackup=new Progress(pattern).backup();bind();`,context);
- nodes.get('confirmRestore').onclick();const saved=JSON.parse(storage.getItem('stichzeit:'+pattern.id));
+ await nodes.get('confirmRestore').onclick();const saved=JSON.parse(storage.getItem('stichzeit:'+pattern.id));
  assert.deepEqual(saved.done,[]);assert.ok(saved.achievements.unlocked.includes('stitches-1'));assert.equal(saved.achievements.discovered,true);
  assert.equal(vm.runInContext('progress.undo();progress.states[0]',context),2);
 });
@@ -214,7 +223,7 @@ test('the iPad backup button shares a complete JSON file',async()=>{
  });
  await nodes.get('backupButton').onclick();
  const [file]=shared;
- assert.match(file.name,/^cookie-stitch-project-.*\.json$/);
+ assert.match(file.name,/^cookie-stitch-project-Synthetic-template-.*\.json$/);
  const project=validateProject(await readBackupFile(file));
  assert.deepEqual(project.progress.done,[0]);
  assert.deepEqual(project.progress.parked,[1]);
@@ -264,10 +273,10 @@ test('a browser without file sharing downloads a JSON backup directly',async()=>
  assert.deepEqual((await readBackupFile(downloads[0].blob)).progress.done,[0]);
 });
 
-test('restore persists only supported view fields',()=>{
+test('restore persists only supported view fields',async()=>{
  const {context,nodes,storage}=setup();
  vm.runInContext(`projectStore=new ProjectStore(localStorage,pattern);restoredBackup=new Progress(pattern).backup();restoredBackup.view={x:44,isolate:false,color:500,arbitrary:'x'.repeat(100000)};bind();`,context);
- nodes.get('confirmRestore').onclick();
+ await nodes.get('confirmRestore').onclick();
  const saved=JSON.parse(storage.getItem('stichzeit:'+pattern.id));
  assert.deepEqual(saved.view,{x:44,isolate:false});
 });
@@ -323,7 +332,7 @@ test('the project menu offers prepared progress only when it can add stitches or
  assert.equal(nodes.get('projectRecovery').open,false);
 });
 
-test('adding prepared progress waits for confirmation, preserves existing stitches and can be undone',()=>{
+test('adding prepared progress waits for confirmation, preserves existing stitches and can be undone',async()=>{
  const {context,nodes,storage}=setup();
  vm.runInContext(`
   const incoming=new Progress(pattern);
@@ -343,10 +352,10 @@ test('adding prepared progress waits for confirmation, preserves existing stitch
  assert.match(nodes.get('supplementSummary').textContent,/Add 1 completed stitches/);
  assert.deepEqual(saved(),[0]);
  nodes.get('cancelSupplement').onclick();
- confirm();
+ await confirm();
  assert.deepEqual(saved(),[0]);
  open();
- confirm();
+ await confirm();
  assert.deepEqual(saved(),[0,1]);
  assert.equal(vm.runInContext('progress.undo();progress.states[1]',context),0);
 });
@@ -403,7 +412,7 @@ test('returning to a cached workspace cannot repair progress on a replaced proje
  await events.get('pageshow')({persisted:true});
  assert.equal(vm.runInContext('projectStore.lockHeld',context),false);
  vm.runInContext('restoredBackup=new Progress(pattern).backup();',context);
- nodes.get('confirmRestore').onclick();
+ await nodes.get('confirmRestore').onclick();
  assert.equal(storage.getItem(key),newState);
 });
 
@@ -447,4 +456,70 @@ test('the release position completes a stroke even when the last move was coales
  vm.runInContext("setMode('erase')",context);
  e.pointerdown(start);e.pointercancel({...start,clientY:78});
  assert.deepEqual(vm.runInContext('progress.backup().done',context),[0,2]);
+});
+
+test('backup names keep Unicode project titles, avoid path characters and fall back to the ID',()=>{
+ const {context}=setup();
+ const title=value=>{context.value=value;return vm.runInContext("backupTitle({title:value,id:'safe-id'})",context);};
+ assert.equal(title(' Pokémon: A/B *? '),'Pokémon-A-B');
+ assert.equal(title(' . / : '),'safe-id');
+ assert.ok(Buffer.byteLength(title('🍪'.repeat(70)))<=176);
+});
+
+test('rapid edits keep at most one waiting write and only the latest can report saved',async()=>{
+ const writes=[],waiting=[];
+ const {context,nodes}=setup({write:data=>new Promise(resolve=>{writes.push(data.done);waiting.push(resolve);})});
+ vm.runInContext("projectStore={save:write};progress.states[0]=2;changedProgress('first')",context);
+ await new Promise(resolve=>setImmediate(resolve));
+ for(let i=0;i<10;i++){
+  vm.runInContext("progress.states[2]=progress.states[2]?0:2;changedProgress('paint')",context);
+  await new Promise(resolve=>setImmediate(resolve));
+ }
+ vm.runInContext("progress.states[1]=2;changedProgress('last')",context);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(writes,[[0]]);
+ waiting.shift()();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(nodes.get('saveStatus').textContent,'Saving …');
+ assert.deepEqual(writes,[[0],[0,1]]);
+ waiting.shift()();
+ await vm.runInContext('saveTail',context);
+ assert.match(nodes.get('saveStatus').textContent,/Saved on this device/);
+ assert.equal(vm.runInContext('progressSavePending',context),false);
+});
+
+test('pagehide drains a delayed restore before releasing the lock or checking pageshow',async()=>{
+ let finish;
+ const log=[];
+ const {context,events,nodes}=setup({store:{
+  save:()=>new Promise(resolve=>{finish=()=>{log.push('commit');resolve();};}),
+  releaseWriteLock(){log.push('release');},
+  async acquireWriteLock(){log.push('check');return false;}
+ }});
+ vm.runInContext('projectStore=store;progress.states[0]=2;restoredBackup=new Progress(pattern).backup();bind()',context);
+ const pending=nodes.get('confirmRestore').onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ events.get('pagehide')({persisted:true});
+ const returned=events.get('pageshow')({persisted:true});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(log,[]);
+ finish();
+ await Promise.all([pending,returned]);
+ assert.deepEqual(log.slice(0,3),['commit','release','check']);
+ assert.equal(vm.runInContext('stale',context),true);
+ assert.equal(vm.runInContext('progress.states[0]',context),0);
+});
+
+test('a failed migration cannot become editable on a cached page return',async()=>{
+ const {context,events}=setup({store:{
+  current:fixture.progress,pair:{},
+  releaseWriteLock(){},
+  async acquireWriteLock(){return true;},
+  async unchanged(){return true;},
+  async migrate(){throw Error('quota');}
+ }});
+ vm.runInContext('projectStore=store;migrationFailed=stale=true;bind()',context);
+ events.get('pagehide')({persisted:true});
+ await events.get('pageshow')({persisted:true});
+ assert.equal(vm.runInContext('stale',context),true);
 });

@@ -1,94 +1,223 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {IDBFactory,IDBObjectStore} from 'fake-indexeddb';
 import {ProjectStore,StorageConflict} from '../public/project-store.mjs';
+import {LocalProjects} from '../public/local-project.mjs';
 import {Progress} from '../public/progress.mjs';
-const pattern={id:'storage-test',sourceHash:'a'.repeat(64),width:2,height:2,cells:[0,0,0,0],palette:[{count:4}]};
-function setup(){const map=new Map();return {map,storage:{getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v)}};}
+import {fixture} from './fixture.mjs';
+
+const {pattern}=fixture;
+const key='stichzeit:'+pattern.id;
+const empty=new Progress(pattern).backup();
 function locks(){
  const held=new Set();
  return {async request(name,options,callback){if(held.has(name))return callback(null);held.add(name);try{return await callback({name});}finally{held.delete(name);}}};
 }
-test('stale writer cannot replace newer stitches, even without a storage event',()=>{
- const {storage}=setup(),a=new ProjectStore(storage,pattern),b=new ProjectStore(storage,pattern);
- const pa=new Progress(pattern),pb=new Progress(pattern);
- pa.states[0]=2;a.save(pa.backup());pb.states[1]=2;
- assert.throws(()=>b.save(pb.backup()),StorageConflict);
- assert.deepEqual(JSON.parse(a.read()).done,[0]);assert.equal(a.recovery(),null);
-});
-test('storage clear and external view writes are conflicts too',()=>{
- const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
- store.save(p.backup());map.delete(store.key);
- assert.throws(()=>store.save(p.backup()),StorageConflict);
- store.read();store.save(p.backup());map.set(store.key,JSON.stringify(p.backup({x:42})));
- assert.throws(()=>store.save(p.backup()),StorageConflict);
-});
-test('exclusive editing is held until release; other projects remain editable',async()=>{
- const {storage}=setup(),manager=locks(),a=new ProjectStore(storage,pattern,{requireLock:true}),b=new ProjectStore(storage,pattern,{requireLock:true});
- assert.throws(()=>a.save(new Progress(pattern).backup()),/anderen Fenster/);
- assert.equal(await a.acquireWriteLock(manager),true);
- assert.equal(await b.acquireWriteLock(manager),false);
- const other=new ProjectStore(storage,{...pattern,id:'other'},{requireLock:true});
- assert.equal(await other.acquireWriteLock(manager),true);
- a.save(new Progress(pattern).backup());a.releaseWriteLock();await new Promise(resolve=>setImmediate(resolve));
- assert.equal(await b.acquireWriteLock(manager),true);
- assert.throws(()=>b.save(new Progress(pattern).backup()),StorageConflict);
- b.read();b.save(new Progress(pattern).backup());b.releaseWriteLock();other.releaseWriteLock();
-});
-test('quota failure preserves stored stitches; confirmed repair retains recovery',()=>{
- const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
- p.states[0]=2;store.save(p.backup());p.states[1]=2;store.save(p.backup());const old=store.read(),recovery=JSON.stringify(store.recovery());
- const set=storage.setItem;storage.setItem=()=>{throw Error('quota');};p.states[2]=2;assert.throws(()=>store.save(p.backup()),/quota/);assert.equal(store.read(),old);
- storage.setItem=set;map.set(store.key,'corrupt');store.read();assert.throws(()=>store.save(p.backup()));
- store.save(JSON.parse(recovery),{replaceCorrupt:true});assert.equal(JSON.stringify(store.recovery()),recovery);assert.deepEqual(JSON.parse(store.read()).done,[0]);
+async function setup({current,previous,pkg=fixture,projects=new LocalProjects(new IDBFactory())}={}){
+ const values=new Map(),storage={getItem:k=>values.get(k)??null,removeItem:k=>values.delete(k)};
+ if(current!==undefined)values.set(key,JSON.stringify(current));
+ if(previous!==undefined)values.set(key+':previous-valid',JSON.stringify(previous));
+ if(!await projects.get(pattern.id))await projects.put(pkg);
+ const {instance}=await projects.get(pattern.id);
+ const fresh=()=>new ProjectStore(storage,pkg.pattern,{projects,instance});
+ const manager=locks(),store=fresh();
+ await store.acquireWriteLock(manager);
+ const read=()=>projects.progressPair(pattern.id,instance);
+ async function edit(fn){
+  const db=await projects.open();
+  try{await new Promise((resolve,reject)=>{
+   const tx=db.transaction(['progress','settings'],'readwrite');
+   fn(tx.objectStore('progress'),tx.objectStore('settings'));
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+  });}finally{db.close();}
+ }
+ return {values,projects,instance,fresh,store,manager,read,edit};
+}
+
+test('upgrade a v1 library without an instance ID, preserve both copies and reject old clients',async()=>{
+ const idb=new IDBFactory();
+ const pkg={...fixture,version:3,pattern:{...pattern,backstitches:[{x1:0,y1:1,x2:2,y2:1,color:0}]}};
+ await new Promise((resolve,reject)=>{
+  const request=idb.open('cookie-stitch-local-projects',1);
+  request.onupgradeneeded=()=>{
+   request.result.createObjectStore('templates',{keyPath:'id'}).put({id:pattern.id,pkg});
+   request.result.createObjectStore('settings').put(pattern.id,'active');
+  };
+  request.onsuccess=()=>{request.result.close();resolve();};
+  request.onerror=()=>reject(request.error);
+ });
+ const p=new Progress(pkg.pattern);
+ p.states.set([1,2,3,4]);p.backstitchStates[0]=1;p.backstitchStrands[0]=3;
+ p.achievements.seenColors=[1];
+ const current={...p.backup({size:13,x:42,color:1,skein:{fabricCount:18,strands:2,over:1}}),localProject:true};
+ const {store,fresh,read,values,projects}=await setup({current,previous:fixture.progress,pkg,projects:new LocalProjects(idb)});
+ const original=new Map(values);
+ assert.equal((await projects.load()).id,pattern.id);
+ const reader=fresh();
+ assert.deepEqual(await reader.load(empty),current);
+ await assert.rejects(reader.migrate(),{code:'lockedSave'});
+ assert.equal((await read()).head,undefined);
+ await store.load(empty);
+ await store.migrate();
+ const pair=await read();
+ assert.ok(pair.current instanceof Uint8Array&&pair.previous instanceof Uint8Array);
+ const reopened=fresh();
+ assert.deepEqual(await reopened.load(empty),current);
+ assert.deepEqual(reopened.recovery(),fixture.progress);
+ assert.deepEqual(values,original);
+ assert.equal(await new Promise(resolve=>{
+  const request=idb.open('cookie-stitch-local-projects',1);
+  request.onerror=()=>resolve(request.error.name);
+  request.onsuccess=()=>resolve('downgraded');
+ }),'VersionError');
 });
 
-test('reading an orphaned recovery never seeds current progress or overwrites the fallback',()=>{
- const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
- const initial=p.backup();
- p.states[0]=2;
- for(const raw of [JSON.stringify(p.backup()),'broken','']){
-  map.set(store.recoveryKey,raw);
-  assert.throws(()=>store.load(initial),{code:'missingProgress'});
-  assert.throws(()=>store.save(initial),{code:'missingProgress'});
-  assert.equal(map.has(store.key),false);
-  assert.equal(map.get(store.recoveryKey),raw);
+test('exclusive editing and stale snapshots guard both new and old tabs',async()=>{
+ const {store,fresh,manager,read,values}=await setup();
+ const other=fresh();
+ assert.equal(await other.acquireWriteLock(manager),false);
+ await other.load(empty);
+ await assert.rejects(other.save(empty),{code:'lockedSave'});
+ await store.load(empty);
+ await store.save(fixture.progress);
+ const saved=await read();
+ store.releaseWriteLock();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(await other.acquireWriteLock(manager),true);
+ await assert.rejects(other.save(empty),StorageConflict);
+ assert.deepEqual(await other.load(empty),fixture.progress);
+ values.set(key,JSON.stringify(empty));
+ await assert.rejects(other.save(empty),StorageConflict);
+ assert.deepEqual(await read(),saved);
+});
+
+test('migration and later saves roll back a quota failure or altered readback after writing current',async t=>{
+ for(const kind of ['quota','readback'])for(const migrated of [false,true]){
+  const {store,fresh,read,values}=await setup({current:fixture.progress,previous:empty});
+  await store.load(empty);
+  if(migrated)await store.migrate();
+  const before=await read(),legacy=new Map(values);
+  const put=IDBObjectStore.prototype.put;
+  const mock=t.mock.method(IDBObjectStore.prototype,'put',function(data,id){
+   if(this.name==='progress'&&id.endsWith(':previous')){
+    if(kind==='quota')throw new DOMException('Full','QuotaExceededError');
+    data=new Uint8Array([0]);
+   }
+   return put.call(this,data,id);
+  });
+  await assert.rejects(migrated?store.save(empty):store.migrate(),kind==='quota'?{name:'QuotaExceededError'}:{code:'saveVerify'});
+  mock.mock.restore();
+  assert.deepEqual(await read(),before);
+  assert.deepEqual(values,legacy);
+  const reader=fresh();
+  assert.deepEqual(await reader.load(empty),fixture.progress);
+  assert.deepEqual(reader.recovery(),empty);
+  await store.save(empty);
+  assert.deepEqual(store.recovery(),fixture.progress);
  }
 });
 
-test('changing a colour or earning a navigation milestone preserves pre-restore work',()=>{
- const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
- p.states[0]=2;
- store.save(p.backup());
- p.states[0]=0;
- store.save(p.backup());
- const previous=map.get(store.recoveryKey);
- p.achievements.seenColors=[0];
- p.achievements.unlocked=['palette-all'];
- p.achievements.discovered=true;
- store.save(p.backup({color:0,size:36}));
- assert.equal(map.get(store.recoveryKey),previous);
- assert.deepEqual(store.recovery().done,[0]);
- assert.deepEqual(JSON.parse(store.read()).achievements.seenColors,[0]);
+test('missing or damaged migrated current never falls back to stale legacy data or the seed',async()=>{
+ for(const damaged of [true,false]){
+  const {store,fresh,edit,read,values,manager}=await setup({current:fixture.progress,previous:empty});
+  await store.load(empty);
+  await store.migrate();
+  const newer={...fixture.progress,done:[0,2,4,6]};
+  await store.save(newer);
+  await store.save(empty);
+  store.releaseWriteLock();
+  await edit(progress=>damaged?progress.put(new Uint8Array(20),pattern.id):progress.delete(pattern.id));
+  const before=await read(),repair=fresh();
+  await repair.acquireWriteLock(manager);
+  await assert.rejects(repair.load(fixture.progress),{code:damaged?'invalidProgress':'missingProgress'});
+  assert.deepEqual(repair.recovery(),newer);
+  await assert.rejects(repair.save(empty),{code:'missingProgress'});
+  assert.deepEqual(await read(),before);
+  await repair.save(repair.recovery(),{replaceCorrupt:true});
+  assert.deepEqual(await fresh().load(empty),newer);
+  assert.deepEqual(JSON.parse(values.get(key)),fixture.progress);
+ }
 });
 
-test('a failed primary write rolls back the recovery rotation, including on first edit',()=>{
- for(const prior of [true,false]){
-  const {storage,map}=setup(),store=new ProjectStore(storage,pattern),p=new Progress(pattern);
-  storage.removeItem=k=>map.delete(k);
-  if(prior)store.save(p.backup());
-  p.states[0]=2;
-  store.save(p.backup());
-  const before=new Map(map);
-  const write=storage.setItem;
-  storage.setItem=(k,v)=>{
-   if(k===store.key)throw new DOMException('quota','QuotaExceededError');
-   write(k,v);
-  };
-  p.states[1]=2;
-  assert.throws(()=>store.save(p.backup()),{name:'QuotaExceededError'});
-  assert.deepEqual(map,before);
-  storage.setItem=write;
-  store.save(p.backup());
-  assert.deepEqual(store.recovery().done,[0]);
+test('an absent migration marker with surviving bytes cannot silently select legacy progress',async()=>{
+ const {store,edit,fresh}=await setup({current:empty});
+ await store.load();
+ await store.save(fixture.progress);
+ await edit((_,settings)=>settings.delete('progress:'+pattern.id));
+ await assert.rejects(fresh().load(empty),StorageConflict);
+});
+
+test('orphaned legacy recovery blocks seeding and invalid conversion leaves both keys intact',async()=>{
+ for(const current of [undefined,{...empty,version:3,review:[4]}]){
+  const {store,values,read}=await setup({current,previous:fixture.progress});
+  const before=new Map(values);
+  if(!current){
+   await assert.rejects(store.load(empty),{code:'missingProgress'});
+   await assert.rejects(store.save(empty),{code:'missingProgress'});
+  }else{
+   await store.load(empty);
+   await assert.rejects(store.migrate(),{code:'invalidProgress'});
+  }
+  assert.deepEqual(store.recovery(),fixture.progress);
+  assert.deepEqual(values,before);
+  assert.equal((await read()).head,undefined);
+ }
+});
+
+test('review changes rotate recovery but colour, view and achievements do not',async()=>{
+ const {store,fresh}=await setup();
+ await store.load(empty);
+ await store.save(empty);
+ const review={...empty,review:[5]};
+ await store.save(review);
+ assert.deepEqual(store.recovery(),empty);
+ await store.save(empty);
+ await store.save({...empty,achievements:{...empty.achievements,seenColors:[0]},view:{size:36,color:0}});
+ const reader=fresh();
+ assert.deepEqual((await reader.load()).achievements.seenColors,[0]);
+ assert.deepEqual(reader.recovery(),review);
+});
+
+test('a replaced installation cannot receive queued edits or inherit compact records',async()=>{
+ const {store,projects,instance}=await setup({current:fixture.progress,previous:empty});
+ await store.load(empty);
+ await store.migrate();
+ await projects.remove(pattern.id,instance,()=>store.removeProgress());
+ await projects.put(fixture);
+ await assert.rejects(store.save(empty),{code:'projectDeleteChanged'});
+ const pair=await projects.progressPair(pattern.id,(await projects.load()).instance);
+ assert.deepEqual(pair,{head:undefined,current:undefined,previous:undefined});
+});
+
+test('an unreadable legacy fallback stays intact and does not strand healthy progress',async()=>{
+ const {store,values,fresh}=await setup({current:fixture.progress,previous:'malformed'});
+ const original=new Map(values);
+ await store.load(empty);
+ await store.migrate();
+ const check=fresh();
+ assert.deepEqual(await check.load(empty),fixture.progress);
+ assert.throws(()=>check.recovery(),{code:'recoveryVerify'});
+ await store.save(empty);
+ const reopened=fresh();
+ assert.deepEqual(await reopened.load(),empty);
+ assert.deepEqual(reopened.recovery(),fixture.progress);
+ assert.deepEqual(values,original);
+});
+
+test('inconsistent legacy recovery versions cannot block a healthy main or a confirmed repair',async()=>{
+ for(const current of [fixture.progress,undefined]){
+  const {store,values,fresh}=await setup({current,previous:{...fixture.progress,version:3}});
+  const original=new Map(values);
+  if(current){
+   await store.load(empty);
+   await store.migrate();
+  }else{
+   await assert.rejects(store.load(empty),{code:'missingProgress'});
+   await store.save(fixture.progress,{replaceCorrupt:true});
+  }
+  const check=fresh();
+  assert.deepEqual(await check.load(empty),fixture.progress);
+  assert.throws(()=>check.recovery(),{code:'recoveryVerify'});
+  assert.deepEqual(values,original);
  }
 });

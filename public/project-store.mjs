@@ -1,27 +1,126 @@
-import {AppError} from './i18n.mjs?v=0.5.1';
-import {Progress} from './progress.mjs?v=0.5.1';
+import {AppError} from './i18n.mjs?v=0.5.2';
+import {Progress} from './progress.mjs?v=0.5.2';
+import {LocalProjects,samePair} from './local-project.mjs?v=0.5.2';
+import {packProgress,unpackProgress,checkLegacyFields} from './compact-progress.mjs?v=0.5.2';
 
 export class StorageConflict extends AppError {
  constructor(){super('storageConflict');}
 }
 
+function different(a,b){
+ for(let i=0;i<a.length;i++)if(a[i]!==b[i])return true;
+ return a.length!==b.length;
+}
+
+// Compare the decoded values in address order, including outlines and strands.
+// List order in a JSON backup has no bearing on the location of a stitch.
+async function convert(pattern,data){
+ const bytes=await packProgress(pattern,data);
+ const copy=await unpackProgress(pattern,bytes);
+ const validator=new Progress(pattern);
+ const {next,incoming,view}=validator.decode(data);
+ const check=validator.decode(copy);
+ if(different(next,check.next)||data.version!==copy.version||
+    data.savedAt!==copy.savedAt||data.localProject!==copy.localProject||
+    JSON.stringify([incoming,view])!==JSON.stringify([check.incoming,check.view]))
+  throw new AppError('saveVerify');
+ return bytes;
+}
+
 export class ProjectStore {
- constructor(storage,pattern,{requireLock=false}={}){
+ constructor(storage,pattern,{projects=new LocalProjects(),instance}={}){
   this.storage=storage;this.pattern=pattern;this.key=`stichzeit:${pattern.id}`;
-  this.recoveryKey=this.key+':previous-valid';this.requireLock=requireLock;
-  this.lockHeld=false;this.expectedRaw=storage.getItem(this.key);
+  this.recoveryKey=this.key+':previous-valid';
+  this.projects=projects;this.instance=instance;
+  this.lockHeld=false;
+  this.legacy=storage.getItem(this.key);
+  this.legacyPrevious=storage.getItem(this.recoveryKey);
  }
- // Observe only when explicitly loading. Saving must compare against that baseline.
- read(){return this.expectedRaw=this.storage.getItem(this.key);}
- hasRecovery(){return this.storage.getItem(this.recoveryKey)!==null;}
- // A missing main record with a recovery point is never a first launch.
- load(initial){
-  const raw=this.read();
-  if(raw===null&&this.hasRecovery())throw new AppError('missingProgress');
-  return raw===null?initial:JSON.parse(raw);
+ checkLegacy(){
+  if(this.storage.getItem(this.key)!==this.legacy||this.storage.getItem(this.recoveryKey)!==this.legacyPrevious)
+   throw new StorageConflict();
  }
- validate(data){new Progress(this.pattern).decode(data);return data;}
- recovery(){const raw=this.storage.getItem(this.recoveryKey);return raw===null?null:this.validate(JSON.parse(raw));}
+ async unchanged(){
+  const pair=await this.projects.progressPair(this.pattern.id,this.instance);
+  this.checkLegacy();
+  return samePair(this.pair,pair);
+ }
+ // Read-only on welcome, in the project picker and in secondary windows.
+ async load(initial){
+  const pair=await this.projects.progressPair(this.pattern.id,this.instance);
+  this.checkLegacy();
+  const {head,current,previous}=pair;
+  if(head===undefined){
+   if(current!==undefined||previous!==undefined)throw new StorageConflict();
+  }else if(!head||head.instance!==this.instance||typeof head.revision!=='string'){
+   throw new StorageConflict();
+  }
+  this.pair=pair;
+  this.current=this.previous=null;
+  this.previousError=this.damaged=false;
+  try{
+   if(head){
+    if(previous!==undefined)this.previous=await unpackProgress(this.pattern,previous);
+    else if(head.hasPrevious)throw new AppError('recoveryVerify');
+   }else if(this.legacyPrevious!==null){
+    this.previous=JSON.parse(this.legacyPrevious);
+    new Progress(this.pattern).decode(this.previous);
+    checkLegacyFields(this.previous);
+   }
+  }catch{this.previous=null;this.previousError=true;}
+  try{
+   if(head){
+    if(current===undefined)throw new AppError('missingProgress');
+    this.current=await unpackProgress(this.pattern,current);
+   }else if(this.legacy!==null){
+    this.current=JSON.parse(this.legacy);
+    new Progress(this.pattern).decode(this.current);
+   }else if(this.legacyPrevious!==null)throw new AppError('missingProgress');
+   return this.current??initial;
+  }catch(error){this.current=null;this.damaged=true;throw error;}
+ }
+ recovery(){
+  if(this.previousError)throw new AppError('recoveryVerify');
+  return this.previous;
+ }
+ async write(current,previous){
+  const head={instance:this.instance,revision:crypto.randomUUID(),hasPrevious:previous!==undefined||this.previousError};
+  this.pair=await this.projects.progressPair(this.pattern.id,this.instance,pair=>{
+   if(!this.lockHeld)throw new AppError('lockedSave');
+   this.checkLegacy();
+   if(!samePair(pair,this.pair))throw new StorageConflict();
+   return {head,current,previous};
+  });
+ }
+ // Only run after loading under the project lock. Never rewrite a legacy key.
+ async migrate(){
+  if(!this.lockHeld)throw new AppError('lockedSave');
+  if(this.pair.head||!this.current)return;
+  // A malformed legacy fallback remains untouched and flagged until the
+  // next stitch edit creates a valid fallback from the verified main copy.
+  const previous=this.previous;
+  const currentBytes=await convert(this.pattern,this.current);
+  const previousBytes=previous?await convert(this.pattern,previous):undefined;
+  await this.write(currentBytes,previousBytes);
+ }
+ async save(data,{replaceCorrupt=false}={}){
+  if(!this.lockHeld)throw new AppError('lockedSave');
+  if(!this.pair)throw new StorageConflict();
+  if(this.damaged&&!replaceCorrupt)throw new AppError('missingProgress');
+  await this.migrate();
+  const validator=new Progress(this.pattern);
+  const next=validator.decode(data).next;
+  // A change of colour, view or achievements alone never rotates recovery.
+  const rotate=this.current&&different(validator.decode(this.current).next,next);
+  const bytes=await packProgress(this.pattern,data);
+  let previous=rotate?this.pair.current:this.pair.previous;
+  if(!this.pair.head&&this.previous&&!this.previousError)
+   previous=await convert(this.pattern,this.previous);
+  await this.write(bytes,previous);
+  if(rotate){this.previous=this.current;this.previousError=false;}
+  this.current=data;
+  this.damaged=false;
+ }
  async acquireWriteLock(locks=globalThis.navigator?.locks){
   if(this.lockHeld)return true;
   if(!locks?.request)throw new AppError('locksUnsupported');
@@ -43,39 +142,5 @@ export class ProjectStore {
   if(!this.lockHeld)throw new AppError('lockedSave');
   this.storage.removeItem(this.recoveryKey);
   this.storage.removeItem(this.key);
- }
- save(data,{replaceCorrupt=false}={}){
-  if(this.requireLock&&!this.lockHeld)throw new AppError('lockedSave');
-  const validator=new Progress(this.pattern);
-  const next=validator.decode(data).next;
-  const raw=JSON.stringify(data),old=this.storage.getItem(this.key);
-  if(old!==this.expectedRaw)throw new StorageConflict();
-  if(old===null&&this.hasRecovery()&&!replaceCorrupt)throw new AppError('missingProgress');
-  let previous;
-  if(old!==null){
-   try{previous=validator.decode(JSON.parse(old)).next;}
-   catch(error){if(!replaceCorrupt)throw error;}
-  }
-  // Compare stitch, outline and strand values only. Navigation and achievements
-  // are saved, but must never displace the last meaningful recovery point.
-  const rotate=previous?.some((value,index)=>value!==next[index]);
-  const prior=rotate?this.storage.getItem(this.recoveryKey):null;
-  try{
-   if(rotate){
-    this.storage.setItem(this.recoveryKey,old);
-    if(this.storage.getItem(this.recoveryKey)!==old)throw new AppError('recoveryVerify');
-   }
-   this.storage.setItem(this.key,raw);
-   if(this.storage.getItem(this.key)!==raw)throw new AppError('saveVerify');
-  }catch(error){
-   // localStorage has no transaction. Undo only our own rotation if the
-   // primary write failed and both keys still match the attempted save.
-   if(rotate&&this.storage.getItem(this.key)===old&&this.storage.getItem(this.recoveryKey)===old){
-    if(prior===null)this.storage.removeItem(this.recoveryKey);
-    else this.storage.setItem(this.recoveryKey,prior);
-   }
-   throw error;
-  }
-  this.expectedRaw=raw;
  }
 }

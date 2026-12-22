@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {setImmediate} from 'node:timers/promises';
 import vm from 'node:vm';
 import {IDBFactory} from 'fake-indexeddb';
 import {fixture} from './fixture.mjs';
@@ -40,13 +39,19 @@ function setup(){
  vm.runInContext(source,context);
  async function answerBackup(action){
   const dialog=get('backupImportDialog');
-  for(let i=0;i<20&&!dialog.open;i++)await setImmediate();
+  for(let i=0;i<100&&!dialog.open;i++)await new Promise(resolve=>setTimeout(resolve,2));
   assert.equal(dialog.open,true);
   dialog.close(action);
  }
  return {projects,storage,get,importBackup:context.importProjectFile,answerBackup,reloads:()=>reloads};
 }
 
+async function reopen(projects,storage,pattern=fixture.pattern){
+ const {instance}=await projects.get(pattern.id);
+ const store=new ProjectStore(storage,pattern,{projects,instance});
+ await store.load();
+ return store;
+}
 function backup(pkg=fixture){
  const progress=new Progress(pkg.pattern);
  progress.states[1]=2;
@@ -80,17 +85,19 @@ test('existing progress stays until confirmation and is available from local rec
  const {importBackup,projects,storage,answerBackup,get,reloads}=setup();
  await projects.put(fixture);
  const store=new ProjectStore(storage,fixture.pattern);
- store.save(backup().progress);
- const before=store.read();
+ storage.setItem(store.key,JSON.stringify(backup().progress));
+ const before=storage.getItem(store.key);
  let opening=importBackup(file(fixture));
  await answerBackup('cancel');await opening;
- assert.equal(store.read(),before);
+ assert.equal(storage.getItem(store.key),before);
  assert.equal(reloads(),0);
  opening=importBackup(file(fixture));
  await answerBackup('restore');await opening;
  assert.match(get('backupImportSummary').textContent,/Synthetic template/);
- assert.deepEqual(JSON.parse(store.read()).done,fixture.progress.done);
- assert.equal(store.recovery().done[0],1);
+ const restored=await reopen(projects,storage);
+ assert.deepEqual(restored.current.done,fixture.progress.done);
+ assert.equal(restored.recovery().done[0],1);
+ assert.equal(storage.getItem(store.key),before);
  assert.equal(reloads(),1);
 });
 
@@ -102,16 +109,18 @@ test('restoring a 0.4.4 project backup keeps later backstitch work and strand se
  const progress=new Progress(pattern);
  progress.begin();progress.setBackstitch(0,true);progress.setStrands(0,2);progress.commit();
  const store=new ProjectStore(storage,pattern);
- store.save(progress.backup());
+ storage.setItem(store.key,JSON.stringify(progress.backup()));
  const opening=importBackup(file(older));
  await answerBackup('restore');await opening;
  assert.match(get('backupImportSummary').textContent,/keeps the current backstitch progress/);
- const saved=JSON.parse(store.read());
+ const restored=await reopen(projects,storage,pattern);
+ const saved=restored.current;
  assert.deepEqual(saved.done,fixture.progress.done);
  assert.deepEqual(saved.backstitchDone,progress.backup().backstitchDone);
  assert.deepEqual(saved.backstitchStrands,[[0,2]]);
- store.save({...saved,backstitchDone:[]});
- assert.deepEqual(store.recovery().backstitchDone,saved.backstitchDone);
+ await restored.acquireWriteLock(locks);
+ await restored.save({...saved,backstitchDone:[]});
+ assert.deepEqual(restored.recovery().backstitchDone,saved.backstitchDone);
 });
 
 test('a renamed copy of the same PDF accepts a backup and retains its installed artwork',async()=>{
@@ -145,13 +154,17 @@ test('failed progress write during orphan recovery preserves the saved work and 
  const incoming=backup(),otherPattern={...fixture.pattern,id:'other-project'};
  await projects.put({...fixture,pattern:otherPattern,progress:new Progress(otherPattern).backup()});
  const store=new ProjectStore(storage,fixture.pattern);
- store.save(fixture.progress);
- const before=store.read();
- storage.setItem=()=>{throw Error('Full storage');};
+ storage.setItem(store.key,JSON.stringify(fixture.progress));
+ const before=storage.getItem(store.key);
+ const pair=projects.progressPair.bind(projects);
+ projects.progressPair=(id,instance,write)=>{
+  if(write)throw Error('Full storage');
+  return pair(id,instance);
+ };
  const opening=importBackup(file(incoming));
  const rejection=assert.rejects(opening,error=>error.code==='backupTemplateRecovered');
  await answerBackup('restore');await rejection;
- assert.equal(store.read(),before);
+ assert.equal(storage.getItem(store.key),before);
  assert.equal((await projects.load()).id,otherPattern.id);
  assert.equal((await projects.get(fixture.pattern.id)).pkg.pattern.id,fixture.pattern.id);
 });
@@ -214,5 +227,30 @@ test('legacy repairs warn about empty outlines and keep an orphaned v5 recovery 
  await opening;
  assert.match(get('backupImportSummary').textContent,/will start empty/);
  assert.equal(storage.getItem(store.recoveryKey),previous);
- assert.deepEqual(JSON.parse(store.read()).backstitchDone,[]);
+ assert.deepEqual((await reopen(projects,storage,pattern)).current.backstitchDone,[]);
+});
+
+test('repair a damaged package without losing the compact pre-restore copy',async()=>{
+ const {projects,importBackup,answerBackup,storage}=setup();
+ await projects.put(fixture);
+ const {id,instance}=await projects.load();
+ const store=await reopen(projects,storage);
+ await store.acquireWriteLock(locks);
+ await store.save(backup().progress);
+ store.releaseWriteLock();
+ const db=await projects.open();
+ await new Promise((resolve,reject)=>{
+  const tx=db.transaction('templates','readwrite');
+  tx.objectStore('templates').put({id,instance,pkg:{}});
+  tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+ });
+ db.close();
+ await assert.rejects(store.write(store.pair.current),{code:'projectDeleteChanged'});
+ const opening=importBackup(file(fixture));
+ await answerBackup('restore');
+ await opening;
+ const repaired=await reopen(projects,storage);
+ assert.notEqual(repaired.instance,instance);
+ assert.deepEqual(repaired.current.done,fixture.progress.done);
+ assert.deepEqual(repaired.recovery().done,[1]);
 });

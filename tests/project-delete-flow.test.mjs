@@ -24,7 +24,7 @@ async function setup({locked=false,active=true}={}){
   removeItem:key=>values.delete(key),
  };
  const store=new ProjectStore(storage,fixture.pattern);
- store.save(fixture.progress);
+ storage.setItem(store.key,JSON.stringify(fixture.progress));
  const nodes=new Map();
  function element(tag){
   return {
@@ -66,11 +66,11 @@ test('confirmation names the project; cancelling leaves progress and confirmatio
  get('cancelDeleteProject').onclick();
  await get('confirmDeleteProject').onclick();
  assert.equal((await projects.load()).id,fixture.pattern.id);
- assert.ok(store.read());
+ assert.ok(store.storage.getItem(store.key));
  remove.onclick();
  await get('confirmDeleteProject').onclick();
  assert.equal(await projects.load(),null);
- assert.equal(store.read(),null);
+ assert.equal(store.storage.getItem(store.key),null);
  assert.equal(reloads(),1);
 });
 
@@ -80,6 +80,6 @@ test('confirmation refuses deletion while another window holds the project lock'
  await get('confirmDeleteProject').onclick();
  assert.match(get('deleteProjectError').textContent,/other window/);
  assert.equal((await projects.load()).id,fixture.pattern.id);
- assert.ok(store.read());
+ assert.ok(store.storage.getItem(store.key));
  assert.equal(reloads(),0);
 });

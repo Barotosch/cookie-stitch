@@ -1,10 +1,10 @@
-import {LocalProjects,validateProject,sameBackupTemplate,readBackupFile,MAX_FILE_BYTES} from './local-project.mjs?v=0.5.1';
-import {Progress} from './progress.mjs?v=0.5.1';
-import {availableRules} from './achievements.mjs?v=0.5.1';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.1';
+import {LocalProjects,validateProject,sameBackupTemplate,readBackupFile,MAX_FILE_BYTES} from './local-project.mjs?v=0.5.2';
+import {Progress} from './progress.mjs?v=0.5.2';
+import {availableRules} from './achievements.mjs?v=0.5.2';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.2';
 
-import {AppError,errorText,fmt,language,t} from './i18n.mjs?v=0.5.1';
-import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.5.1';
+import {AppError,errorText,fmt,language,t} from './i18n.mjs?v=0.5.2';
+import {recordDiagnostic,diagnosticError} from './diagnostics.mjs?v=0.5.2';
 
 const projects=new LocalProjects();
 const $=id=>document.getElementById(id);
@@ -67,41 +67,42 @@ export async function importProjectFile(file,prepareSwitch,workspace){
  if(workspace?.id===pattern.id){
   if(!await confirmBackup(pkg,incoming.progress.savedAt,workspace.repair))return;
   if(!existing||installed.instance!==workspace.instance)throw new AppError('projectDeleteChanged');
-  workspace.apply(pkg.progress);
+  await workspace.apply(pkg.progress);
   $('projectsDialog').close();
   return;
  }
- const store=new ProjectStore(localStorage,pattern,{requireLock:true});
- const replace=Boolean(installed||store.expectedRaw!==null||store.hasRecovery());
- let corrupt=store.expectedRaw===null&&store.hasRecovery();
- if(store.expectedRaw!==null){
-  try{store.validate(JSON.parse(store.expectedRaw));}catch{corrupt=true;}
- }
- if(replace&&!await confirmBackup(pkg,incoming.progress.savedAt,corrupt))return;
- prepareSwitch?.();
+ const store=new ProjectStore(localStorage,pattern,{projects,instance:installed?.instance});
  try{
   if(!await store.acquireWriteLock())throw new AppError('lockedElsewhere');
-  if(localStorage.getItem(store.key)!==store.expectedRaw)throw new StorageConflict();
+  store.checkLegacy();
+  const replace=Boolean(installed||store.legacy!==null||store.legacyPrevious!==null);
   if(!replace){
-   // Install the complete file in one database transaction.
+   await prepareSwitch?.();
    await projects.put(pkg,{newOnly:true});
   }else{
-   if(existing&&!await projects.isInstalled(pattern.id,installed.instance))throw new AppError('projectDeleteChanged');
-   // Save the existing project's progress independently of selecting it in the library.
-   const progress=new Progress(pattern);
-   let previousView;
-   if(!corrupt){
-    if(store.expectedRaw!==null)previousView=progress.restore(JSON.parse(store.expectedRaw),{initial:true});
-    else if(existing)previousView=progress.restore(existing.progress,{initial:true});
+   // Keep the lock across review. A changed installation or revision must
+   // invalidate the confirmation instead of replacing another window's work.
+   if(installed){
+    try{await store.load(existing?.progress);}
+    catch(error){if(!store.damaged)throw error;}
    }
+   if(!await confirmBackup(pkg,incoming.progress.savedAt,store.damaged||!existing))return;
+   await prepareSwitch?.();
+   if(installed&&!await store.unchanged())throw new StorageConflict();
+   if(!existing){
+    store.checkLegacy();
+    await projects.put(pkg,{newOnly:!installed,repairInstance:installed&&(installed.instance??null),activate:false});
+    store.instance=(await projects.get(pattern.id)).instance;
+    try{await store.load();}
+    catch(error){if(!store.damaged)throw error;}
+   }
+   const progress=new Progress(pattern);
+   const previous=store.current??(!store.damaged&&existing?.progress);
+   const previousView=previous?progress.restore(previous,{initial:true}):null;
    const view=progress.restore(pkg.progress,{initial:true});
    if(!view.skein&&previousView?.skein)view.skein=previousView.skein;
-   const installTemplate=!existing;
-   if(installTemplate){
-    await projects.put(pkg,{newOnly:!installed,repairInstance:installed&&(installed.instance??null),activate:false});
-   }
-   try{if(!installTemplate||store.expectedRaw!==null||corrupt)store.save({...progress.backup(view),localProject:true},{replaceCorrupt:corrupt});}
-   catch(error){if(installTemplate)throw new AppError('backupTemplateRecovered');throw error;}
+   try{await store.save({...progress.backup(view),localProject:true},{replaceCorrupt:store.damaged});}
+   catch(error){if(!existing)throw new AppError('backupTemplateRecovered');throw error;}
    try{await projects.activate(pattern.id);}
    catch{throw new AppError('backupSavedSelectProject');}
   }
@@ -114,21 +115,22 @@ async function importPdfFile(file){
  const status=$('projectListStatus'),previous=status.textContent;
  status.textContent=t('readingPdf');
  try{
-  const {readChartPdf}=await import('./pdf-import.mjs?v=0.5.1');
+  const {readChartPdf}=await import('./pdf-import.mjs?v=0.5.2');
   const pkg=await readChartPdf(file);
   const installed=await projects.get(pkg.pattern.id);
   if(installed){
    if(!pkg.flossUsage)throw new AppError('pdfAlreadyOpen');
-   beforeLeave?.();
+   await beforeLeave?.();
    await projects.addFlossUsage(pkg,installed.instance);
    location.reload();
    return;
   }
-  const store=new ProjectStore(localStorage,pkg.pattern,{requireLock:true});
+  const store=new ProjectStore(localStorage,pkg.pattern,{projects});
   try{
    if(!await store.acquireWriteLock())throw new AppError('lockedElsewhere');
-   if(store.read()!==null||store.hasRecovery())throw new AppError('pdfAlreadyOpen');
-   beforeLeave?.();
+   store.checkLegacy();
+   if(store.legacy!==null||store.legacyPrevious!==null)throw new AppError('pdfAlreadyOpen');
+   await beforeLeave?.();
    await projects.put(pkg,{newOnly:true,duplicateError:'pdfAlreadyOpen'});
   }finally{store.releaseWriteLock();}
   location.reload();
@@ -152,10 +154,10 @@ async function changeProject(action){
  catch(err){recordDiagnostic('project-change-failed',{error:diagnosticError(err)});error.textContent=errorText(err);}
  finally{setBusy(false);}
 }
-function progressSummary(pkg){
+async function progressSummary(pkg,instance){
  try{
-  const store=new ProjectStore(localStorage,pkg.pattern);
-  const backup=store.load(pkg.progress);
+  const store=new ProjectStore(localStorage,pkg.pattern,{projects,instance});
+  const backup=await store.load(pkg.progress);
   const state=new Progress(pkg.pattern);
   state.restore(backup,{initial:true});
   let stitches=t(pkg.pattern.backstitches?'crossProgressCount':'progressCount',{done:fmt(backup.done.length),total:fmt(state.totalStitches)});
@@ -165,7 +167,7 @@ function progressSummary(pkg){
   return {stitches,achievements};
  }catch{return {stitches:t('checkProgress'),achievements:null};}
 }
-function projectListRecord(record){
+async function projectListRecord(record){
  if(record.deleting){
   const title=typeof record.title==='string'?record.title:t('damagedProject');
   return {id:record.id,instance:record.instance,invalid:true,deleting:true,pkg:{pattern:{title}},summary:{stitches:t('projectDeletePending'),achievements:null}};
@@ -173,7 +175,7 @@ function projectListRecord(record){
  try{
   const pkg=validateProject(record.pkg);
   const {title,width,height}=pkg.pattern;
-  return {id:record.id,instance:record.instance,pkg:{pattern:{title,width,height},overview:pkg.overview},summary:progressSummary(pkg)};
+  return {id:record.id,instance:record.instance,pkg:{pattern:{title,width,height},overview:pkg.overview},summary:await progressSummary(pkg,record.instance)};
  }catch{
   const title=typeof record?.pkg?.pattern?.title==='string'?record.pkg.pattern.title:t('damagedProject');
   return {id:record?.id,instance:record?.instance,invalid:true,pkg:{pattern:{title}},summary:{stitches:t('damagedLibraryPattern'),achievements:null}};
@@ -200,7 +202,7 @@ function projectRow(record,activeId){
  const title=document.createElement('strong');
  title.textContent=pkg.pattern.title;
  const summary=document.createElement('small');
- const {stitches,achievements}=record.summary||progressSummary(pkg);
+ const {stitches,achievements}=record.summary;
  summary.textContent=stitches;
  text.append(title,summary);
  if(achievements!==null){
@@ -226,7 +228,7 @@ function projectRow(record,activeId){
  button.onclick=()=>{
   if(current){$('projectsDialog').close();return;}
   changeProject(async()=>{
-   beforeLeave?.();
+   await beforeLeave?.();
    await projects.activate(id);
    location.reload();
   });
@@ -259,7 +261,7 @@ export async function openProjectList({activeId,beforeLeave:prepareSwitch,delete
  $('projectListStatus').textContent=t('loadingProjects');
  dialog.showModal();
  try{
-  const records=await projects.list(projectListRecord);
+  const records=await Promise.all(await projects.list(projectListRecord));
   recordDiagnostic('project-list',{count:records.length,unavailable:records.filter(record=>record.invalid).length});
   if(!dialog.open||generation!==listGeneration)return;
   records.sort((a,b)=>Number(b.id===activeId)-Number(a.id===activeId)||a.pkg.pattern.title.localeCompare(b.pkg.pattern.title,language));
@@ -277,7 +279,7 @@ async function removeProject(id,instance){
  if(typeof id!=='string'||!/^[-a-zA-Z0-9_]{1,120}$/.test(id))throw new AppError('projectDeleteFailed');
  const remove=store=>projects.remove(id,instance,()=>store.removeProgress());
  if(deleteFromWorkspace?.id===id)return deleteFromWorkspace.run(remove);
- const store=new ProjectStore(localStorage,{id},{requireLock:true});
+ const store=new ProjectStore(localStorage,{id},{projects});
  try{
   if(!await store.acquireWriteLock())throw new AppError('projectDeleteLocked');
   await remove(store);

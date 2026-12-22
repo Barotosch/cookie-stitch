@@ -1,19 +1,19 @@
-import {visibleCell,paintStroke} from './stitch-input.mjs?v=0.5.1';
-import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.5.1';
-import {availableRules,updateAchievements} from './achievements.mjs?v=0.5.1';
-import {Progress,supplementProgress} from './progress.mjs?v=0.5.1';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.1';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.5.1';
-import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.5.1';
-import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.5.1';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.5.1';
-import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.5.1';
+import {visibleCell,paintStroke} from './stitch-input.mjs?v=0.5.2';
+import {MilestoneCelebration,celebrationFor,drawMilestoneCookie} from './celebrations.mjs?v=0.5.2';
+import {availableRules,updateAchievements} from './achievements.mjs?v=0.5.2';
+import {Progress,supplementProgress} from './progress.mjs?v=0.5.2';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.2';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.5.2';
+import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.5.2';
+import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.5.2';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.5.2';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.5.2';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
 let currentPackage, projectInstance, projectStore, pattern, progress, symbols, overview, key, selected=0, mode='pan', isolate=true;
 let view={size:22,x:38,y:45}, cw=0,ch=0, frame=0, saveTimer, toastTimer, restoredBackup, stale=false, recoveryNeeded=false, workspaceDeleting=false;
-let progressSavePending=false,skeinSettings,unavailableProgress=null;
+let progressSavePending=false,migrationFailed=false,skeinSettings,unavailableProgress=null;
 const canvas=$('chart'),ctx=canvas.getContext('2d'),mini=$('minimap'),mctx=mini.getContext('2d');
 let achievementTimer,celebrations,celebrationReveal=0;
 function updateCollection(){const revealed=progress.achievements.discovered;$('focusCollection').hidden=!revealed;const brand=document.querySelector('.brand');brand.classList.toggle('collection-ready',revealed);if(revealed){brand.setAttribute('role','button');brand.setAttribute('tabindex','0');brand.setAttribute('aria-label',t('collectionOpen'));}else{brand.removeAttribute('role');brand.removeAttribute('tabindex');brand.setAttribute('aria-label','Cookie Stitch');}}
@@ -86,40 +86,76 @@ function updateUI(){
  updateBackstitchUI();
 }
 function snapshotView(){return {size:view.size,x:view.x,y:view.y,color:selected,isolate,...(skeinSettings?{skein:skeinSettings}:{})};}
-function queueSave(){clearTimeout(saveTimer);if(stale)return;$('saveStatus').textContent=t('saving');saveTimer=setTimeout(save,300);}
+let saveTail=Promise.resolve(),queuedSave,strokeQueued=false,generation=0,applying=false,leaving;
+function queueSave(){
+ clearTimeout(saveTimer);
+ if(stale||applying)return;
+ generation++;
+ $('saveStatus').textContent=t('saving');
+ // Capture a completed stroke immediately after its achievements are updated.
+ // View-only events can wait until the user finishes moving the chart.
+ if(strokeQueued){
+  const ticket=generation;
+  Promise.resolve().then(()=>{
+   strokeQueued=false;
+   if(ticket===generation)save();
+  });
+ }else saveTimer=setTimeout(save,300);
+}
 function changedProgress(action){
  if(!progressSavePending)recordDiagnostic('progress-awaiting-save',{action});
- progressSavePending=true;
+ progressSavePending=strokeQueued=true;
  queueSave();
 }
-function persistProgress(data,reason,options){
+async function persistProgress(data,reason,options){
  try{
-  try{projectStore.save(data,options);}
+  try{await projectStore.save(data,options);}
   catch(error){
    if(error?.name!=='QuotaExceededError'||!releaseDiagnosticStorage())throw error;
    recordDiagnostic('save-retry-after-quota',{reason});
-   projectStore.save(data,options);
+   await projectStore.save(data,options);
   }
  }
  catch(error){recordDiagnostic('save-failed',{reason,error:diagnosticError(error),pending:progressSavePending});throw error;}
  if(progressSavePending||reason!=='timer')recordDiagnostic('save-verified',{reason,done:data.done.length,parked:data.parked.length});
+}
+function saved(){
  progressSavePending=false;
+ $('saveStatus').textContent=t('saved');
+ $('saveStatus').classList.remove('error');
+ $('storageWarning').hidden=true;
 }
 function save(reason='timer'){
- if(stale||!progress||progress.pending){
-  if(reason!=='timer'||progressSavePending)recordDiagnostic('save-skipped',{reason,stale,pending:progressSavePending,gesture:Boolean(progress?.pending)});
-  return;
- }
- try{const data={...progress.backup(snapshotView()),localProject:true};persistProgress(data,reason);$('saveStatus').textContent=t('saved');$('saveStatus').classList.remove('error');$('storageWarning').hidden=true;}
- catch(error){if(error instanceof StorageConflict){stale=true;progress.cancel();pointers.clear();gesture=null;updateUI();requestDraw();}$('storageWarning').hidden=false;$('saveStatus').textContent=t('saveFailed');$('saveStatus').classList.add('error');}
+ if(stale||applying||!progress||progress.pending)return saveTail;
+ // Keep at most one waiting snapshot, even during rapid edits on a large chart.
+ const waiting=Boolean(queuedSave);
+ queuedSave={ticket:++generation,reason,data:{...progress.backup(snapshotView()),localProject:true}};
+ if(waiting)return saveTail;
+ saveTail=saveTail.then(async()=>{
+  const {ticket,reason,data}=queuedSave;
+  queuedSave=null;
+  if(stale)return;
+  try{
+   await persistProgress(data,reason);
+   if(ticket===generation&&!stale)saved();
+  }catch(error){
+   if(error instanceof StorageConflict||error.code==='projectDeleteChanged'){
+    stale=true;progress.cancel();pointers.clear();gesture=null;updateUI();requestDraw();
+   }
+   $('storageWarning').hidden=false;
+   $('saveStatus').textContent=t('saveFailed');
+   $('saveStatus').classList.add('error');
+  }
+ });
+ return saveTail;
 }
-function saveBeforeProjectChange(){
- if(pointers.size||progress.pending)throw new AppError('finishMarking');
- if(stale&&!recoveryNeeded){if(!projectStore.lockHeld)return;throw new AppError('changedElsewhere');}
+async function saveBeforeProjectChange(){
+ if(pointers.size||progress.pending||applying)throw new AppError('finishMarking');
+ if(stale&&!recoveryNeeded){if((!projectStore.lockHeld||migrationFailed)&&!progressSavePending)return;throw new AppError('changedElsewhere');}
  if(recoveryNeeded)return;
  clearTimeout(saveTimer);
- save('project-change');
- if(!$('storageWarning').hidden)throw new AppError('saveBeforeSwitch');
+ await save('project-change');
+ if(stale||progressSavePending||!$('storageWarning').hidden)throw new AppError('saveBeforeSwitch');
 }
 async function deleteCurrentProject(remove){
  if(pointers.size||progress.pending)throw new AppError('finishMarking');
@@ -131,10 +167,10 @@ async function deleteCurrentProject(remove){
  recoveryNeeded=false;
  $('saveStatus').textContent=t('pleaseReload');
  updateUI();
- try{await remove(projectStore);}
+ try{await saveTail;await remove(projectStore);}
  catch(error){
   if(await isProjectInstalled(pattern.id,projectInstance).catch(()=>false)
-    && projectStore.lockHeld && localStorage.getItem(key)===projectStore.expectedRaw){
+    && projectStore.lockHeld && await projectStore.unchanged().catch(()=>false)){
    stale=wasStale;
    recoveryNeeded=neededRecovery;
    if(!stale)queueSave();
@@ -333,15 +369,20 @@ function downloadBackupFile(file){
   link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
  }
- recordDiagnostic('backup-download-requested',{filename:file.name});
+ recordDiagnostic('backup-download-requested');
  toast(t('backupDownloadRequested'));
 }
 function backupExportError(error){
  recordDiagnostic('backup-export-failed',{error:diagnosticError(error)});
  toast(errorText(error,'backupExportFailed'));
 }
+function backupTitle({title,id}){
+ const safe=(title||'').normalize('NFC').replace(/[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]+/g,' ')
+  .trim().replace(/\s+/g,'-');
+ return [...safe].slice(0,44).join('').replace(/^[.-]+|[.-]+$/g,'')||id;
+}
 async function saveProjectBackup(backup,prefix='cookie-stitch-project',direct=false){
- const file=new File([exportProject(currentPackage,backup)],`${prefix}-${fileTimestamp()}.json`,{type:'application/json'});
+ const file=new File([exportProject(currentPackage,backup)],`${prefix}-${backupTitle(pattern)}-${fileTimestamp()}.json`,{type:'application/json'});
  // iPad Safari can identify itself as a Mac when using its desktop site mode.
  const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)
   || (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -359,14 +400,26 @@ async function saveProjectBackup(backup,prefix='cookie-stitch-project',direct=fa
   $('backupDownloadDialog').showModal();
  }
 }
+// IndexedDB writes do not fire storage events. A viewer must recheck the
+// revision before exporting. Never block a rescue of unsaved local edits.
+async function viewerStillCurrent(){
+ if(migrationFailed&&projectStore.lockHeld)return true;
+ try{if(await projectStore.unchanged())return true;}catch{}
+ $('saveStatus').textContent=t('pleaseReload');
+ $('saveStatus').classList.add('error');
+ toast(t('progressChangedElsewhere'));
+ return false;
+}
 async function saveBackup(direct=false){
  if(!progress||unavailableProgress)return;
+ if(stale&&!progressSavePending&&!await viewerStillCurrent())return;
  try{
   if(progress.pending||pointers.size){progress.cancel();pointers.clear();gesture=null;requestDraw();}
   await saveProjectBackup(progress.backup(snapshotView()),undefined,direct);
  }catch(error){backupExportError(error);}
 }
 async function saveRecoveryBackup(direct=false){
+ if(stale&&!await viewerStillCurrent())return;
  let backup;
  try{backup=projectStore.recovery();}
  catch{toast(t('recoveryUnreadable'));return;}
@@ -471,13 +524,15 @@ function bindSkeinCalculator(){
 function bindLanguage(id,onChange){
  const select=$(id);
  select.value=language;
- select.onchange=()=>{
+ select.onchange=async()=>{
   if(select.value===language)return;
+  if(onChange)$('appShell').inert=true;
   try{
-   onChange?.();
+   await onChange?.();
    try{rememberLanguage(select.value);}catch{throw new AppError('languageFailed');}
    location.reload();
   }catch(error){
+   if(onChange)$('appShell').inert=false;
    select.value=language;
    if(id==='welcomeLanguage')$('localError').textContent=errorText(error);
    else toast(errorText(error));
@@ -528,17 +583,43 @@ function openRecovery(){
  if(!projectStore.lockHeld)$('recoveryError').textContent=t('lockedElsewhere');
  if(!dialog.open)dialog.showModal();
 }
-function applyBackup(backup){
+// Do not let a background flush or a second tap save the old workspace
+// while an explicitly confirmed replacement is committing.
+async function replaceProgress(next,reason,apply){
+ if(applying||pointers.size||progress.pending)throw new AppError('changeRunning');
+ applying=true;
+ $('appShell').inert=true;
+ clearTimeout(saveTimer);
+ generation++;
+ const work=saveTail.then(async()=>{
+  if(stale&&!recoveryNeeded)throw new AppError('reloadFirst');
+  if(progressSavePending&&!recoveryNeeded)
+   await persistProgress({...progress.backup(snapshotView()),localProject:true},'before-restore');
+  await persistProgress({...next,localProject:true},reason,{replaceCorrupt:recoveryNeeded});
+  apply();
+  saved();
+ });
+ // Keep the lock through a pagehide during a restore. The dialog owns errors.
+ saveTail=work.catch(()=>{});
+ try{await work;}finally{
+  applying=false;
+  $('appShell').inert=false;
+  if(progressSavePending&&!stale)queueSave();
+ }
+}
+async function applyBackup(backup){
  if(stale&&!recoveryNeeded)throw new AppError('reloadFirst');
  if(pointers.size)throw new AppError('changeRunning');
  const merged=new Progress(pattern);
  if(!unavailableProgress)merged.restore(progress.backup(snapshotView()),{initial:true});
  merged.restore(backup,{initial:true});
  const next=merged.backup({...backup.view,skein:backup.view?.skein??skeinSettings});
- persistProgress({...next,localProject:true},'restore',{replaceCorrupt:recoveryNeeded});
- applyView(progress.restore(next,{initial:Boolean(unavailableProgress)}));
- unavailableProgress=null;updateBackupControls();
- stale=false;recoveryNeeded=false;updateUI();updateCollection();clampView();requestDraw();queueSave();
+ await replaceProgress(next,'restore',()=>{
+  applyView(progress.restore(next,{initial:Boolean(unavailableProgress)}));
+  unavailableProgress=null;updateBackupControls();
+  stale=false;recoveryNeeded=false;
+  updateUI();updateCollection();clampView();requestDraw();
+ });
  toast(t('restored'));
 }
 function bind(){
@@ -568,15 +649,14 @@ function bind(){
   preparedSupplement=null;
   if(!$('infoDialog').open)$('menuButton').focus();
  });
- $('confirmSupplement').onclick=()=>{
+ $('confirmSupplement').onclick=async()=>{
   if(!supplementDialog.open||!preparedSupplement||pointers.size||progress.pending)return;
   const next=preparedSupplement;
   preparedSupplement=null;
   supplementDialog.close();
   if(stale){toast(t('reloadFirst'));return;}
   try{
-   persistProgress(next,'supplement');
-   progress.restore(next);
+   await replaceProgress(next,'supplement',()=>progress.restore(next));
    updateUI();
    updateCollection();
    requestDraw();
@@ -653,14 +733,22 @@ function bind(){
    $('dialogContent').querySelector('p').textContent=errorText(error);
   }
  };
- $('cancelRestore').onclick=()=>$('restoreDialog').close();
+ $('cancelRestore').onclick=()=>{if(!applying)$('restoreDialog').close();};
+ $('restoreDialog').addEventListener('cancel',event=>{if(applying)event.preventDefault();});
  $('restoreDialog').addEventListener('close',()=>{if(!$('restoreDialog').open)restoredBackup=null;});
- $('confirmRestore').onclick=()=>{if(!restoredBackup||pointers.size)return;try{applyBackup(restoredBackup);$('restoreDialog').close();restoredBackup=null;}catch(error){$('restoreError').textContent=errorText(error,'saveFailed');}};
+ $('confirmRestore').onclick=async()=>{
+  if(!restoredBackup||pointers.size||applying)return;
+  $('confirmRestore').disabled=$('cancelRestore').disabled=true;
+  try{await applyBackup(restoredBackup);$('restoreDialog').close();restoredBackup=null;}
+  catch(error){$('restoreError').textContent=errorText(error,'saveFailed');}
+  finally{$('confirmRestore').disabled=$('cancelRestore').disabled=false;}
+ };
  $('paletteToggle').onclick=()=>{const open=$('sidebar').classList.toggle('open');$('paletteToggle').setAttribute('aria-expanded',String(open));};
- document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||document.querySelector('dialog[open]'))return;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();changeHistory(e.shiftKey?'redo':'undo');}if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();setFocused(!focused);}if(e.key==='Escape'){if(!$('projectMenu').hidden)$('menuButton').focus();if(focused)setFocused(false);$('sidebar').classList.remove('open');$('paletteToggle').setAttribute('aria-expanded','false');showProjectMenu(false);}});
- window.addEventListener('pagehide',event=>{recordDiagnostic('page-hidden',{persisted:event.persisted,gesture:Boolean(progress.pending)});celebrations?.dismiss();progress.cancel();pointers.clear();gesture=null;clearTimeout(saveTimer);save('pagehide');if(!workspaceDeleting)projectStore.releaseWriteLock();});
+ document.addEventListener('keydown',e=>{if(applying||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||document.querySelector('dialog[open]'))return;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){e.preventDefault();changeHistory(e.shiftKey?'redo':'undo');}if(e.key.toLowerCase()==='f'&&!e.metaKey&&!e.ctrlKey&&!e.altKey){e.preventDefault();setFocused(!focused);}if(e.key==='Escape'){if(!$('projectMenu').hidden)$('menuButton').focus();if(focused)setFocused(false);$('sidebar').classList.remove('open');$('paletteToggle').setAttribute('aria-expanded','false');showProjectMenu(false);}});
+ window.addEventListener('pagehide',event=>{recordDiagnostic('page-hidden',{persisted:event.persisted,gesture:Boolean(progress.pending)});celebrations?.dismiss();progress.cancel();pointers.clear();gesture=null;clearTimeout(saveTimer);leaving=save('pagehide').finally(()=>{if(!workspaceDeleting)projectStore.releaseWriteLock();});});
  window.addEventListener('pageshow',async event=>{
   if(!event.persisted||workspaceDeleting)return;
+  await leaving;
   const neededRecovery=Boolean(unavailableProgress);
   stale=true;
   recoveryNeeded=false;
@@ -669,9 +757,13 @@ function bind(){
    const acquired=await projectStore.acquireWriteLock();
    const sameProject=acquired&&await isProjectInstalled(pattern.id,projectInstance);
    if(acquired){
-    const raw=localStorage.getItem(key);
-    check=!sameProject?'template-changed':raw===projectStore.expectedRaw?'unchanged':raw===null?'progress-missing':'progress-changed';
+    check=!sameProject?'template-changed':await projectStore.unchanged()?'unchanged':'progress-changed';
     if(check==='unchanged'){
+     if(migrationFailed){
+      await projectStore.migrate();
+      migrationFailed=false;
+      saved();
+     }
      stale=neededRecovery;
      recoveryNeeded=neededRecovery;
     }
@@ -690,7 +782,7 @@ function bind(){
   recordDiagnostic(document.hidden?'background':'foreground',{gesture:Boolean(progress.pending)});
   if(document.hidden){celebrations?.dismiss();if(progress.pending||pointers.size){progress.cancel();pointers.clear();gesture=null;requestDraw();}clearTimeout(saveTimer);save('background');}
  });
- window.addEventListener('storage',e=>{if(e.key===key||e.key===null){recordDiagnostic('external-storage-change',{allKeys:e.key===null,missing:e.newValue===null,pending:progressSavePending});celebrations?.dismiss();clearTimeout(saveTimer);stale=true;recoveryNeeded=false;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
+ window.addEventListener('storage',e=>{if(e.key===key||e.key===projectStore.recoveryKey||e.key===null){recordDiagnostic('external-storage-change',{allKeys:e.key===null,missing:e.newValue===null,pending:progressSavePending});celebrations?.dismiss();clearTimeout(saveTimer);stale=true;recoveryNeeded=false;progress.cancel();pointers.clear();gesture=null;requestDraw();$('saveStatus').textContent=t('elsewhereStatus');$('saveStatus').classList.add('error');updateUI();toast(t('progressChangedElsewhere'));}});
 }
 async function cookieWelcome(){
  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -749,9 +841,9 @@ async function start(){
  pattern=currentPackage.pattern;
  $('chooseProject').onclick=()=>openProjectList({activeId:pattern.id});
  // The welcome screen only reads saved progress. Opening the workspace re-reads it.
- const welcomeStore=new ProjectStore(localStorage,pattern), welcomeProgress=new Progress(pattern);
+ const welcomeStore=new ProjectStore(localStorage,pattern,{instance:projectInstance}), welcomeProgress=new Progress(pattern);
  try{
-  welcomeProgress.restore(welcomeStore.load(currentPackage.progress),{initial:true});
+  welcomeProgress.restore(await welcomeStore.load(currentPackage.progress),{initial:true});
   const backup=welcomeProgress.backup(),done=backup.done.length,total=welcomeProgress.totalStitches;
   $('welcomeProgressFill').style.width=`${done/total*100}%`;
   $('welcomeProgressText').textContent=`${t(pattern.backstitches?'crossProgressCount':'progressCount',{done:fmt(done),total:fmt(total)})} · ${percent(done/total,1)}`;
@@ -790,33 +882,47 @@ async function start(){
  document.documentElement.style.setProperty('--local-symbols',`url("${currentPackage.symbols}")`);
  document.querySelector('.project-heading h1').textContent=pattern.title;
  document.querySelector('.palette-heading h2 span:last-child').textContent=pattern.palette.length;
- projectStore=new ProjectStore(localStorage,pattern,{requireLock:true});progress=new Progress(pattern);key=projectStore.key;selected=0;
+ projectStore=new ProjectStore(localStorage,pattern,{instance:projectInstance});progress=new Progress(pattern);key=projectStore.key;selected=0;
  let restoreError=null,fitOnOpen=false,lockError=null;
  try{if(!await projectStore.acquireWriteLock())throw new AppError('lockedElsewhere');}catch(error){lockError=error;stale=true;recordDiagnostic('write-lock-failed',{error:diagnosticError(error)});}
  if(!await isProjectInstalled(pattern.id,projectInstance))throw new AppError('projectDeleteChanged');
  try{
-  const savedView=progress.restore(projectStore.load(currentPackage.progress),{initial:true});
-  const raw=projectStore.expectedRaw;
-  fitOnOpen=raw===null&&savedView.size===undefined;
-  recordDiagnostic('progress-loaded',{source:raw===null?'project-file':'local-storage',done:progress.counts().totalDone});
+  const savedView=progress.restore(await projectStore.load(currentPackage.progress),{initial:true});
+  fitOnOpen=!projectStore.current&&savedView.size===undefined;
+  recordDiagnostic('progress-loaded',{source:projectStore.pair?.head?'indexed-db':projectStore.current?'local-storage':'project-file',done:progress.counts().totalDone});
   if(savedView.color===undefined){
    const {done}=progress.counts();
    selected=Math.max(0,pattern.palette.findIndex((colour,i)=>colour.count>done[i]));
   }
   applyView(savedView);
  }catch(e){
+  if(!projectStore.damaged)throw e;
   restoreError=e;stale=true;recoveryNeeded=projectStore.lockHeld;
   unavailableProgress=e.code==='missingProgress'?'missingProgress':'unreadableProgress';
   recordDiagnostic('progress-open-failed',{error:diagnosticError(e)});
  }
  // Failure to store a valid first import still allows a file backup of the loaded work.
- if(!restoreError&&projectStore.expectedRaw===null&&projectStore.lockHeld)save('initial');
+ if(!restoreError&&projectStore.lockHeld){
+  if(!projectStore.current)await save('initial');
+  else if(!projectStore.pair.head){
+   try{await projectStore.migrate();recordDiagnostic('migration-verified');}
+   catch(error){
+    recordDiagnostic('migration-failed',{error:diagnosticError(error)});
+    migrationFailed=stale=true;lockError=new AppError('migrationFailed');
+    $('storageWarning').hidden=false;
+   }
+  }
+ }
  updateBackupControls();
  $('appShell').hidden=false;$('importPanel').hidden=true;
  buildPalette();bind();setMode('pan');updateUI();updateCollection();new ResizeObserver(resize).observe($('chartWrap'));resize();
  if(fitOnOpen)fit();
  $('loading').hidden=true;
- if(restoreError){$('saveStatus').textContent=t('checkProgress');$('saveStatus').classList.add('error');openRecovery();}else if(lockError){$('saveStatus').textContent=t('readOnly');$('saveStatus').classList.add('error');info(t('alreadyOpen'),'<p></p>');$('dialogContent').querySelector('p').textContent=errorText(lockError);}else if($('storageWarning').hidden){queueSave();}
+ if(restoreError){$('saveStatus').textContent=t('checkProgress');$('saveStatus').classList.add('error');openRecovery();}else if(lockError){$('saveStatus').textContent=t('readOnly');$('saveStatus').classList.add('error');info(t(lockError.code==='migrationFailed'?'readOnly':'alreadyOpen'),'<p></p>');$('dialogContent').querySelector('p').textContent=errorText(lockError);}else if($('storageWarning').hidden){queueSave();}
+ if(!restoreError&&!lockError&&projectStore.previousError){
+  info(t('checkProgress'),'<p></p>');
+  $('dialogContent').querySelector('p').textContent=t('recoveryUnreadable');
+ }
  paletteButtons[selected].scrollIntoView({block:'nearest'});
 
  }catch(error){

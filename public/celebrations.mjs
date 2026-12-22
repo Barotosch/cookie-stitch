@@ -1,6 +1,7 @@
-import {t,fmt} from './i18n.mjs?v=0.5.1';
+import {t,fmt} from './i18n.mjs?v=0.5.2';
 // Presentation only: callers supply newly earned rules after a committed own action.
 export const MILESTONES=Object.freeze({
+ 'stitches-42':{piece:1,kicker:'heartKicker',message:'heartMessage',pulse:'#cb4863',waves:1,heart:true},
  'percent-25':{piece:.25,kicker:'milestone1Kicker',message:'milestone1Message',pulse:'#d5a044',waves:1},
  'percent-50':{piece:.5,kicker:'milestone2Kicker',message:'milestone2Message',pulse:'#d5a044',waves:2},
  'percent-75':{piece:.75,kicker:'milestone3Kicker',message:'milestone3Message',pulse:'#d5a044',waves:3},
@@ -9,7 +10,7 @@ export const MILESTONES=Object.freeze({
  'stitches-100000':{piece:1,kicker:'milestone6Kicker',message:'milestone6Message',pulse:'#d5a044',waves:2},
  'stitches-66666':{piece:1,kicker:'milestone7Kicker',message:'milestone7Message',pulse:'#b83232',waves:1,metal:true}
 });
-const priority=['percent-100','stitches-66666','stitches-100000','percent-75','percent-50','percent-25','colour-1'];
+const priority=['percent-100','stitches-66666','stitches-100000','percent-75','percent-50','percent-25','stitches-42','colour-1'];
 export function celebrationFor(fresh){const id=priority.find(id=>fresh.some(rule=>rule.id===id));return id?{id,...MILESTONES[id],kicker:t(MILESTONES[id].kicker),message:t(MILESTONES[id].message),name:fresh.find(rule=>rule.id===id).name}:null;}
 export const CELEBRATION_MS=3000;
 
@@ -20,7 +21,21 @@ export function drawMilestoneCookie(canvas,milestone={piece:1}){
   const dx=x-7.5,dy=y-7.5;if(dx*dx+dy*dy>47||(x>=12&&y<=4)||(x>=13&&y<=6)||(x===11&&y===2))continue;
   const angle=(Math.atan2(dx,-dy)+Math.PI*2)%(Math.PI*2),active=angle<=(milestone.piece??1)*Math.PI*2;
   c.fillStyle=active?(dx*dx+dy*dy>34?'#b57c35':'#e2b65e'):'#e2b65e26';c.fillRect(x*p,y*p,p+.15,p+.15);
-  if(active&&chips.some(([a,b])=>Math.abs(x-a)+Math.abs(y-b)<=1)){c.strokeStyle='#54301c';c.lineWidth=Math.max(1,p*.28);c.beginPath();c.moveTo((x+.22)*p,(y+.22)*p);c.lineTo((x+.78)*p,(y+.78)*p);c.moveTo((x+.78)*p,(y+.22)*p);c.lineTo((x+.22)*p,(y+.78)*p);c.stroke();}
+  if(!milestone.heart&&active&&chips.some(([a,b])=>Math.abs(x-a)+Math.abs(y-b)<=1)){c.strokeStyle='#54301c';c.lineWidth=Math.max(1,p*.28);c.beginPath();c.moveTo((x+.22)*p,(y+.22)*p);c.lineTo((x+.78)*p,(y+.78)*p);c.moveTo((x+.78)*p,(y+.22)*p);c.lineTo((x+.22)*p,(y+.78)*p);c.stroke();}
+ }
+ if(milestone.heart){
+  // A tiny heart sewn in cross stitches on the biscuit.
+  const rows=['011000110','111101111','111111111','111111111','011111110','001111100','000111000','000010000'];
+  c.lineWidth=p*.36;
+  for(const [y,row] of rows.entries())for(let x=0;x<row.length;x++){
+   if(row[x]!=='1')continue;
+   const left=(3.5+x)*p,top=(4+y)*p;
+   c.strokeStyle=(y===1&&[1,6].includes(x))?'#fff1da':'#a92846';
+   c.beginPath();
+   c.moveTo(left+p*.12,top+p*.12);c.lineTo(left+p*.88,top+p*.88);
+   c.moveTo(left+p*.88,top+p*.12);c.lineTo(left+p*.12,top+p*.88);
+   c.stroke();
+  }
  }
  if(milestone.metal){
   c.globalCompositeOperation='source-atop';c.fillStyle='#775a44';c.fillRect(0,0,w,w);c.globalCompositeOperation='source-over';

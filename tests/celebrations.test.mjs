@@ -16,10 +16,12 @@ function fixture({reduced=false,animations=true}={}){
  return {ui,timers,frames,moves,effects};
 }
 const rule=id=>({id,name:'Name '+id});
-test('only the seven approved milestones celebrate; simultaneous unlocks select one major event',()=>{
- assert.equal(Object.keys(MILESTONES).length,7);
+test('only the eight special milestones celebrate; simultaneous unlocks select one major event',()=>{
+ assert.equal(Object.keys(MILESTONES).length,8);
  for(const id of Object.keys(MILESTONES))assert.equal(celebrationFor([rule(id)]).id,id);
  for(const id of ['stitches-1','percent-1','percent-10','percent-90','parking-10','colour-5','palette-all'])assert.equal(celebrationFor([rule(id)]),null);
+ assert.equal(celebrationFor([rule('colour-1'),rule('stitches-42')]).id,'stitches-42');
+ assert.equal(celebrationFor([rule('stitches-42'),rule('percent-100')]).id,'percent-100');
  assert.equal(celebrationFor([rule('colour-1'),rule('stitches-100000'),rule('percent-100')]).id,'percent-100');
 });
 test('celebrations dismiss automatically and leave the earned rule untouched',()=>{

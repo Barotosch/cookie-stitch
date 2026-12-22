@@ -23,7 +23,15 @@ Open **••• → Skein calculator** from a project to see the DMC shopping l
 
 ## Where your work lives
 
-Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Use **Save backup** before clearing browser data or changing devices. On iPad, choose **Save to Files** when the share sheet opens. A full project backup includes the pattern and progress, and can be opened on another device through **My projects → Import backup**. If the project is already on the device, confirm before replacing its saved stitch progress. Exports of the previous local recovery point also contain the pattern. Under **Recovery**, you can download either copy directly without opening the share sheet. A save warning also offers a direct download of your current work.
+Cookie Stitch stores projects and progress in the browser. It has no account or cross-device sync. Use **Save backup** before clearing browser data or changing devices. On iPad, choose **Save to Files** when the share sheet opens. Suggested backup names include the project title and a local timestamp. Previous copies have a separate prefix. A full project backup includes the pattern and progress, and can be opened on another device through **My projects → Import backup**. If the project is already on the device, confirm before replacing its saved stitch progress. Exports of the previous local recovery point also contain the pattern. Under **Recovery**, you can download either copy directly without opening the share sheet. A save warning also offers a direct download of your current work.
+
+### Updating to 0.5.2
+
+Before updating, save a fresh backup from the device and browser you use for stitching. Close other Cookie Stitch windows. Opening the new app upgrades the local database. Older releases can no longer open that database. To return to an earlier release, use a separate browser profile with a compatible exported backup.
+
+The first time you open a project for editing, Cookie Stitch checks its saved progress and previous local copy and transfers them to IndexedDB together. The original localStorage entries stay untouched until you explicitly delete the project or clear browser data. They do not receive new stitches. An unreadable previous copy is flagged and left in place. The next stitch change creates a new recovery point from the verified current progress.
+
+Wait for **Saved on this device** before closing. A forced shutdown during a write can lose edits that have not yet been confirmed. If transfer fails, keep the old data, download the loaded progress and reopen the project. Clearing browser data can remove all local copies.
 
 If the saved progress is unreadable, or missing while a recovery copy exists, Cookie Stitch pauses editing and normal exports. Compare the dates and stitch counts of the original project and the previous local copy, or choose an external backup. Confirm only the copy you intend to use. If you cancel, you can reopen the choices under **Recovery**. A local recovery point can disappear with the rest of the browser data. Keep separate backup files.
 
@@ -41,7 +49,7 @@ npm test
 
 - `public/app.mjs` coordinates the workspace. `public/stitch-input.mjs` limits painting to the visible chart and tracks the selected tool and colour for each stroke.
 - `public/progress.mjs` handles stitch state, undo and backup validation.
-- `public/compact-progress.mjs` prepares a future storage format. Version 0.5.1 caches the module for offline testing. The workspace continues to save progress in localStorage. No migration runs and project exports still use JSON.
+- `public/compact-progress.mjs` encodes local progress. Project exports still use JSON.
 - `public/local-project.mjs` and `public/project-store.mjs` handle project files and local storage.
 - `public/pdf-import.mjs` handles the supported PDF layouts. The bundled PDF.js 6.5.438 legacy browser files and JBIG2 JavaScript fallback are pinned in the release tool and licensed separately in `public/pdf-engine-LICENSE.txt`.
 - `public/i18n.mjs` contains both languages. `public/sw.js` lists the files needed offline.
@@ -49,7 +57,7 @@ npm test
 
 ### Compact progress format
 
-The asynchronous functions `packProgress(pattern, backup)` and `unpackProgress(pattern, bytes)` convert one validated progress record at a time. Pass the same validated, immutable pattern to both. The result of packing is a `Uint8Array`. Keep current and previous records separate. Prepare and verify the bytes before opening a future IndexedDB write transaction.
+The asynchronous functions `packProgress(pattern, backup)` and `unpackProgress(pattern, bytes)` convert one validated progress record at a time. Pass the same validated, immutable pattern to both. The result of packing is a `Uint8Array`. Keep current and previous records separate. The project store verifies the converted records against their decoded inputs before opening a write transaction. The transaction checks the installed instance and the last observed record pair, then reads both records and their revision marker back byte-for-byte before committing. A missing migrated main record never selects the old localStorage copy automatically.
 
 Revision 1 begins with ASCII `CSP`, a revision byte, and a big-endian unsigned 32-bit metadata length. UTF-8 JSON holds the dimensions, original progress version and normalized metadata, including stable backstitch IDs where present. One byte per cell follows in row order. The last 32 bytes are SHA-256 over the preceding bytes, then the template cell indices (255 for blank fabric), then the UTF-8 JSON array of DMC codes in palette order and sorted unique backstitch IDs. The digest checks accidental damage and chart mismatches. It cannot authenticate the file or identify the installed project instance.
 

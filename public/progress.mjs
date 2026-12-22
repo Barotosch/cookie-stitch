@@ -1,6 +1,6 @@
-import {AppError} from './i18n.mjs?v=0.5.1';
-import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements,stitchCount} from './achievements.mjs?v=0.5.1';
-import {safeSkeinSettings} from './skein-calculator.mjs?v=0.5.1';
+import {AppError} from './i18n.mjs?v=0.5.2';
+import {emptyAchievements,validateAchievements,mergeAchievements,updateAchievements,stitchCount} from './achievements.mjs?v=0.5.2';
+import {safeSkeinSettings} from './skein-calculator.mjs?v=0.5.2';
 // Keep only view settings the workspace can use, including on direct backup restore.
 function safeView(view,colourCount){
  const result={};

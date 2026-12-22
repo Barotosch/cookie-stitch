@@ -9,13 +9,25 @@ function second(){const p=structuredClone(fixture);p.pattern.id='second-project'
 test('add, activate and reopen preserve separate saved progress for both projects',async()=>{
  const idb=new IDBFactory(),projects=new LocalProjects(idb),a=fixture,b=second();
  const values=new Map(),storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
- await projects.put(a);const pa=new Progress(a.pattern);pa.restore(a.progress);pa.states[0]=3;new ProjectStore(storage,a.pattern).save(pa.backup());
- await projects.put(b);const pb=new Progress(b.pattern);pb.restore(b.progress);pb.states[1]=2;new ProjectStore(storage,b.pattern).save(pb.backup());
+ const open=async pkg=>{
+  const {instance}=await projects.get(pkg.pattern.id);
+  const store=new ProjectStore(storage,pkg.pattern,{projects,instance});
+  await store.acquireWriteLock({request:(_,options,callback)=>callback({})});
+  await store.load(pkg.progress);
+  return store;
+ };
+ for(const [pkg,index,state] of [[a,0,3],[b,1,2]]){
+  await projects.put(pkg);
+  const p=new Progress(pkg.pattern);p.restore(pkg.progress);p.states[index]=state;
+  const store=await open(pkg);
+  await store.save(p.backup());
+  store.releaseWriteLock();
+ }
  assert.equal((await projects.load()).id,b.pattern.id);await projects.activate(a.pattern.id);assert.equal((await new LocalProjects(idb).load()).id,a.pattern.id);
- assert.equal(JSON.parse(new ProjectStore(storage,a.pattern).read()).parked.includes(0),true);
- assert.equal(JSON.parse(new ProjectStore(storage,b.pattern).read()).done.includes(1),true);
+ assert.ok((await open(a)).current.parked.includes(0));
+ assert.ok((await open(b)).current.done.includes(1));
  assert.deepEqual((await projects.list(record=>({id:record.id}))).map(r=>r.id).sort(),[a.pattern.id,b.pattern.id].sort());
- await projects.put(a);assert.equal(JSON.parse(new ProjectStore(storage,a.pattern).read()).parked.includes(0),true);
+ await projects.put(a);assert.ok((await open(a)).current.parked.includes(0));
 });
 test('reimport accepts key reordering and rejects changed images atomically',async()=>{
  const projects=new LocalProjects(new IDBFactory());await projects.put(fixture);const reordered=structuredClone(fixture);reordered.pattern=Object.fromEntries(Object.entries(reordered.pattern).reverse());await projects.put(reordered);
