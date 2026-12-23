@@ -1,6 +1,6 @@
-import {Progress} from './progress.mjs?v=0.5.3';
-import {validateAchievements} from './achievements.mjs?v=0.5.3';
-import {AppError} from './i18n.mjs?v=0.5.3';
+import {Progress} from './progress.mjs?v=0.5.4';
+import {validateAchievements} from './achievements.mjs?v=0.5.4';
+import {AppError} from './i18n.mjs?v=0.5.4';
 
 // CSP, storage revision, uint32 big-endian metadata length, UTF-8 metadata,
 // one byte per cell in row order, then SHA-256 binding the payload to the chart.

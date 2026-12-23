@@ -353,6 +353,13 @@ test('ordinary achievements sparkle at the edited cell, flip separately and keep
  assert.ok(!(await page.textContent('.achievement-grid')).includes('The answer is love'));
  const card=page.locator('[data-cookie="stitches-1"]');
  await card.locator('.cookie-art').waitFor({state:'visible'});
+ assert.equal(await card.locator('.cookie-art').textContent(),'🍪');
+ assert.equal(await page.locator('#dialogContent p,.cookie-hint').count(),0);
+ assert.doesNotMatch(await page.textContent('.achievement-grid'),/Why\?|↻/);
+ const hidden=page.locator('article.achievement-card').first();
+ assert.equal(await hidden.textContent(),'Hidden cookie');
+ assert.equal(await hidden.locator('use').getAttribute('href'),'#hidden-cookie');
+ assert.ok(await hidden.locator('svg').evaluate(svg=>svg.getBBox().width>0));
  assert.ok(await card.locator('.cookie-back').isHidden());
  await card.tap();
  await card.locator('.cookie-back').waitFor({state:'visible'});
@@ -403,6 +410,12 @@ test('German reduced-motion notice opens the earned tile without animation or re
  assert.equal(await card.getAttribute('aria-pressed'),'true');
  assert.match(await card.textContent(),/zum ersten Mal einen Faden geparkt/);
  assert.equal(await card.locator('.cookie-back').evaluate(el=>getComputedStyle(el).transitionDuration),'0s');
+ await card.tap();
+ assert.match(await card.getAttribute('aria-label'),/Umdrehen/);
+ assert.equal(await card.locator('.cookie-crumb').count(),0);
+ assert.equal(await card.evaluate(el=>el.getAnimations({subtree:true}).length),0);
+ assert.ok(await card.locator('.cookie-art').isVisible());
+ assert.equal(await page.locator('article.achievement-card').first().textContent(),'Versteckter Keks');
  assert.ok(await page.isHidden('#brandUnread'));
  await page.click('#infoDialog .dialog-close');
  await page.click('#undo');
@@ -424,4 +437,53 @@ test('imported achievements have explanations but no unread badge or celebration
  assert.equal(await page.locator('.cookie-new:visible').count(),0);
  await page.click('[data-cookie="stitches-1"]');
  assert.match(await page.getAttribute('[data-cookie="stitches-1"]','aria-label'),/first cross stitch/);
+});
+
+test('a vertical flip scatters crumbs, survives a quick reversal and leaves a plain back',async t=>{
+ const page=await install(t);
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await open(page);
+ await page.click('.tools-row [data-mode="done"]');
+ await page.locator('#chart').tap({position:{x:156,y:121}});
+ await page.click('.brand.collection-ready');
+ const card=page.locator('[data-cookie="stitches-1"]');
+ const effect=await card.evaluate(el=>{
+  el.click();
+  const crumbs=[...el.querySelectorAll('.cookie-crumb')];
+  const flip=el.querySelector('.cookie-front').getAnimations()[0];
+  const vertical=flip?.effect.getKeyframes().some(frame=>frame.transform.includes('rotateX'));
+  const falling=crumbs.every(crumb=>getComputedStyle(crumb).pointerEvents==='none'&&crumb.getAnimations().length===1);
+  // Reverse just after the back has come into view, without relying on wall time.
+  for(const motion of el.getAnimations({subtree:true})){
+   motion.pause();
+   motion.currentTime=460;
+  }
+  const backVisible=getComputedStyle(el.querySelector('.cookie-back')).visibility==='visible'&&
+   getComputedStyle(el.querySelector('.cookie-front')).visibility==='hidden';
+  el.click();
+  return {count:crumbs.length,falling,vertical,backVisible,clean:crumbs.every(crumb=>!crumb.isConnected)};
+ });
+ assert.deepEqual(effect,{count:12,falling:true,vertical:true,backVisible:true,clean:true});
+ await page.waitForSelector('.achievement-card.flipping',{state:'detached'});
+ assert.equal(await card.getAttribute('aria-pressed'),'false');
+ assert.ok(await card.locator('.cookie-art').isVisible());
+ assert.ok(await card.locator('.cookie-back').isHidden());
+ assert.equal(await page.locator('.cookie-crumb').count(),0);
+ assert.ok(await page.isHidden('#brandUnread'));
+ await card.tap();
+ await page.waitForSelector('.achievement-card.flipping',{state:'detached'});
+ assert.equal(await page.locator('.cookie-crumb').count(),0);
+ const back=card.locator('.cookie-back');
+ assert.ok(await back.isVisible());
+ assert.equal(await back.evaluate(el=>getComputedStyle(el).borderTopStyle),'none');
+ assert.match(await back.textContent(),/first cross stitch/);
+ const wholeRows=()=>page.locator('.achievement-grid').evaluate(grid=>{
+  const bottom=grid.getBoundingClientRect().bottom;
+  return grid.children[3].getBoundingClientRect().bottom<=bottom&&grid.children[4].getBoundingClientRect().top>=bottom;
+ });
+ assert.ok(await wholeRows());
+ await page.setViewportSize({width:360,height:720});
+ assert.ok(await wholeRows());
+ await page.locator('article.achievement-card').last().scrollIntoViewIfNeeded();
+ assert.ok(await page.locator('.achievement-grid').evaluate(el=>el.scrollWidth===el.clientWidth&&el.scrollTop>0));
 });

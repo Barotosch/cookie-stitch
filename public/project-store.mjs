@@ -1,7 +1,7 @@
-import {AppError} from './i18n.mjs?v=0.5.3';
-import {Progress} from './progress.mjs?v=0.5.3';
-import {LocalProjects,samePair} from './local-project.mjs?v=0.5.3';
-import {packProgress,unpackProgress,checkLegacyFields} from './compact-progress.mjs?v=0.5.3';
+import {AppError} from './i18n.mjs?v=0.5.4';
+import {Progress} from './progress.mjs?v=0.5.4';
+import {LocalProjects,samePair} from './local-project.mjs?v=0.5.4';
+import {packProgress,unpackProgress,checkLegacyFields} from './compact-progress.mjs?v=0.5.4';
 
 export class StorageConflict extends AppError {
  constructor(){super('storageConflict');}

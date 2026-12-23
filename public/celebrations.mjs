@@ -1,4 +1,4 @@
-import {t,fmt} from './i18n.mjs?v=0.5.3';
+import {t,fmt} from './i18n.mjs?v=0.5.4';
 // Presentation only: callers supply newly earned rules after a committed own action.
 export const MILESTONES=Object.freeze({
  'stitches-42':{piece:1,kicker:'heartKicker',message:'heartMessage',pulse:'#cb4863',waves:1,heart:true},

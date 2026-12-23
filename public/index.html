@@ -5,7 +5,7 @@
 <meta name="theme-color" content="#fbf6ed"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Cookie Stitch">
 <meta name="description" content="Find colours, park threads and keep going one stitch at a time." data-i18n-content="metaDescription">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="cookie-icon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="cookie-icon-180.png" sizes="180x180">
-<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.5.3">
+<title>Cookie Stitch</title><link rel="stylesheet" href="style.css?v=0.5.4">
 </head>
 <body>
 <section id="importPanel" class="local-import" aria-labelledby="welcomeTitle">
@@ -13,7 +13,7 @@
   <img class="welcome-logo" src="cookie-icon-192.png" width="112" height="112" alt="">
   <h1 id="welcomeTitle">Cookie Stitch</h1>
   <p class="welcome-tagline">ONE LITTLE STITCH AT A TIME</p>
-  <span class="welcome-version">Version 0.5.3</span>
+  <span class="welcome-version">Version 0.5.4</span>
   <div id="welcomeProject" class="welcome-project" hidden>
    <div class="eyebrow" data-i18n="welcomeProjectLabel">YOUR PROJECT</div><h2 id="welcomeProjectTitle"></h2>
    <div class="welcome-progress-track"><div id="welcomeProgressFill"></div></div>
@@ -88,6 +88,20 @@
  </section>
 </main>
 </div>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="hidden-cookie" viewBox="0 0 96 76">
+      <path d="M45 8C50 7 53 9 57 10Q54 18 62 19Q60 28 69 28Q69 35 77 34C80 50 67 67 49 68C32 69 18 55 18 38C18 23 30 9 45 8Z" fill="#f4dfbb" stroke="#bf9360" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M51 13C46 13 43 12 38 15C24 20 18 36 25 50C32 65 54 68 66 55Q72 48 73 38Q67 38 65 32Q58 32 57 23Q51 20 51 13Z" stroke="#bf9360" stroke-width="1.4" stroke-dasharray="2.2 3.5" stroke-linecap="round" fill="none"/>
+      <path d="M42 24l2.4 2.4m0-2.4l-2.4 2.4M46 24l2.4 2.4m0-2.4l-2.4 2.4M50 24l2.4 2.4m0-2.4l-2.4 2.4M38 28l2.4 2.4m0-2.4l-2.4 2.4M54 28l2.4 2.4m0-2.4l-2.4 2.4M54 32l2.4 2.4m0-2.4l-2.4 2.4M46 36l2.4 2.4m0-2.4l-2.4 2.4M50 36l2.4 2.4m0-2.4l-2.4 2.4M46 40l2.4 2.4m0-2.4l-2.4 2.4M46 48l2.4 2.4m0-2.4l-2.4 2.4" fill="none" stroke="#835129" stroke-width="1.8" stroke-linecap="round"/>
+      <g fill="#df9826">
+        <path d="M72 4Q73 13 81 14Q73 15 72 24Q71 15 63 14Q71 13 72 4Z"/>
+        <path d="M13 17Q14 23 19 24Q14 25 13 31Q12 25 7 24Q12 23 13 17Z"/>
+        <path d="M81 51Q82 57 88 58Q82 59 81 65Q80 59 74 58Q80 57 81 51Z"/>
+      </g>
+      <path d="M32 30l3 3m0-3l-3 3M57 49l3 3m0-3l-3 3M33 46l3 3m0-3l-3 3" stroke="#bf9360" stroke-linecap="round" stroke-width="1.6"/>
+      <g fill="#bf9360"><circle cx="19" cy="58" r="1.7"/><circle cx="84" cy="24" r="1.6"/><circle cx="12" cy="51" r="1"/></g>
+    </symbol>
+</svg>
 <dialog id="infoDialog"><button class="dialog-close icon-button" aria-label="Close" data-i18n-aria-label="close">×</button><div id="dialogContent"></div><button class="primary-button dialog-ok" data-i18n="okay">Got it</button></dialog>
 <dialog id="skeinDialog" class="skein-dialog" aria-labelledby="skeinTitle">
  <header class="skein-heading">
@@ -215,5 +229,5 @@
 </button>
 <span id="cookieAnnouncement" class="milestone-announcement" role="status" aria-atomic="true"></span>
 <div id="toast" role="status" class="toast" hidden></div>
-<script type="module" src="app.mjs?v=0.5.3"></script>
+<script type="module" src="app.mjs?v=0.5.4"></script>
 </body></html>

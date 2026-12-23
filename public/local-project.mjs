@@ -1,7 +1,7 @@
-import {AppError,parseJson} from './i18n.mjs?v=0.5.3';
-import {fileAchievements} from './achievements.mjs?v=0.5.3';
-import {Progress} from './progress.mjs?v=0.5.3';
-import {safeSkeinSettings} from './skein-calculator.mjs?v=0.5.3';
+import {AppError,parseJson} from './i18n.mjs?v=0.5.4';
+import {fileAchievements} from './achievements.mjs?v=0.5.4';
+import {Progress} from './progress.mjs?v=0.5.4';
+import {safeSkeinSettings} from './skein-calculator.mjs?v=0.5.4';
 
 export const MAX_FILE_BYTES=32_000_000;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);

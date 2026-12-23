@@ -87,37 +87,44 @@ body.backstitch-mode .workspace-top .current-color,body.backstitch-mode .workspa
 .cookie-spark i:last-child{right:-19px;bottom:-13px;font-size:18px;animation-delay:140ms}
 @keyframes cookie-glow{0%{opacity:0}15%,55%{opacity:1}100%{opacity:0}}
 @keyframes cookie-twinkle{0%{transform:scale(.3)}45%{transform:scale(1.2) rotate(12deg)}100%{transform:scale(.7) translateY(-4px)}}
-#infoDialog:has(.achievement-grid){padding:clamp(16px,4vw,30px)}
-#infoDialog:has(.achievement-grid) h2{padding-right:30px;margin-bottom:8px}
-#infoDialog:has(.achievement-grid) p{margin:0 0 15px;color:#745438;line-height:1.45}
-.achievement-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-height:53dvh;overflow:auto;overscroll-behavior:contain;padding:3px}
-.achievement-card{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;min-height:144px;border-radius:14px;overflow-wrap:anywhere;text-align:center;line-height:1.35}
-.achievement-card strong{font-size:13px;font-weight:600}
-article.achievement-card{border:1px dashed #ddcdb9;color:#7e634b;padding:12px;background:#fcf6ec}
-article.achievement-card span{font-size:28px}
-article.achievement-card strong{font-weight:400}
-button.achievement-card{padding:0}
-.cookie-turn{display:grid;width:100%;flex:1;perspective:760px}
-/* Swap visible faces at the edge of the turn, including in WebKit. */
-.achievement-card[aria-pressed=true] .cookie-face:first-child{visibility:hidden;transform:rotateY(-180deg)}
-.achievement-card[aria-pressed=true] .cookie-back{visibility:visible;transform:rotateY(0)}
-.cookie-face{position:relative;grid-area:1/1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:18px 10px 12px;border:1px solid #e3cfb6;border-radius:14px;background:#fffdf8;transition:transform 340ms ease-in-out,visibility 0s 170ms;backface-visibility:hidden;-webkit-backface-visibility:hidden}
-.cookie-art{display:grid;place-items:center;font-size:35px;height:48px}
-.cookie-new{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:12px;font-size:11px;font-weight:600;background:#ffedbe;color:#714214}
-.cookie-hint{font-size:12px;color:#875122}
-.cookie-back{visibility:hidden;transform:rotateY(180deg);background:#fff0ce;border-color:#c99547;font-size:13px;padding:13px;gap:9px}
-.cookie-back strong{color:#794316}
+#infoDialog:has(.achievement-grid){padding:28px 30px 24px;border-radius:18px;border-color:#e4cfb4;background:#fffaf1;color:#482c1c}
+#infoDialog:has(.achievement-grid) h2{padding-right:30px;margin:0 0 7px;letter-spacing:-.7px;line-height:1.24}
+#infoDialog:has(.achievement-grid) .dialog-ok{margin-top:17px;font-size:12px;border-radius:11px}
+.achievement-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;max-height:min(53dvh,326px);overflow:auto;overscroll-behavior:contain;margin:0 -16px;padding:12px 18px}
+@media(min-height:940px){.achievement-grid{max-height:484px}}
+.achievement-card{position:relative;min-width:0;min-height:150px;border-radius:15px;overflow-wrap:anywhere;text-align:center;line-height:1.35;font-size:13px}
+.achievement-card strong{font-weight:600}
+article.achievement-card,.cookie-face{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;padding:16px 10px 12px;border:1px solid #e4cfb4}
+article.achievement-card{border-style:dashed;color:#795638;background:radial-gradient(#56290e21 .65px,transparent .9px) center/6px 6px,#faf3e6}
+article.achievement-card svg{width:77px;height:58px;transform:rotate(-5deg)}
+article.achievement-card:nth-child(even) svg{transform:rotate(7deg)}
+article.achievement-card strong{font-weight:500}
+button.achievement-card{appearance:none;display:grid;grid-template-columns:minmax(0,1fr);padding:0;perspective:1100px;overflow:visible}
+button.achievement-card:hover:not(:disabled){filter:none}
+.achievement-card.flipping{z-index:3}
+.achievement-card[aria-pressed=true] .cookie-front,.achievement-card[aria-pressed=false] .cookie-back{visibility:hidden}
+.cookie-face{position:relative;grid-area:1/1;min-width:0;overflow:hidden;border-radius:15px;background:#fffdf8;box-shadow:0 2px 3px #56290e21;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.cookie-art{display:grid;place-items:center;font-size:35px;height:48px;line-height:1}
+.cookie-new{position:absolute;top:7px;right:8px;padding:3px 8px;border-radius:12px;font-size:11px;font-weight:600;background:#ffedc5;color:#835129}
+.cookie-back{background:#ffedc5;border:none;box-shadow:none;padding:17px 14px;gap:9px;text-wrap:balance}
+.cookie-back strong{color:#835129}
+.cookie-halo,.cookie-shine,.cookie-crumb{position:absolute;pointer-events:none;opacity:0}
+.cookie-halo{inset:0;border-radius:inherit;background:#ffca54;box-shadow:0 0 32px 4px #ffca54;z-index:-1}
+.cookie-shine{inset:-15% -40%;background:linear-gradient(112deg,transparent 35%,#fffce7 48%,transparent 60%);z-index:2}
+.cookie-crumb{left:50%;top:50%;z-index:3;border-radius:49% 26% 53% 32% / 32% 54% 26% 46%;box-shadow:inset 1px 1px 0 #fff6cf69,inset -1px -1px 0 #57270438,0 1px 1px #56290e21}
+.cookie-crumb:nth-child(3n){border-radius:24% 62% 24% 41% / 28% 58% 36% 61%}
 @media(max-width:600px){
  .achievement-notice{max-width:calc(100vw - 120px);top:7px;gap:7px;padding:7px 10px}
  .achievement-notice strong{font-size:12px}
  .achievement-notice>span:first-child{font-size:21px}
- .achievement-grid{gap:7px}
- .cookie-face{padding:19px 8px 10px}
- .cookie-back{padding:10px}
- .cookie-new{top:4px;right:4px;font-size:10px}
+ #infoDialog:has(.achievement-grid){padding:21px 13px 18px}
+ #infoDialog:has(.achievement-grid) h2{font-size:23px}
+ .achievement-grid{gap:8px;margin:0 -12px;padding-inline:12px}
+ .cookie-front{padding:22px 4px 12px}
+ .cookie-back{padding:17px 11px;gap:6px}
+ .cookie-new{top:5px;right:5px}
 }
 @media(prefers-reduced-motion:reduce){
- .cookie-face{transition:none}
  .cookie-spark{display:none}
 }
 

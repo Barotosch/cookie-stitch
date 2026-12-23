@@ -1,14 +1,14 @@
-import {visibleCell,paintStroke} from './stitch-input.mjs?v=0.5.3';
-import {MilestoneCelebration} from './celebrations.mjs?v=0.5.3';
-import {renderCollection} from './collection.mjs?v=0.5.3';
-import {updateAchievements} from './achievements.mjs?v=0.5.3';
-import {Progress,supplementProgress} from './progress.mjs?v=0.5.3';
-import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.3';
-import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.5.3';
-import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.5.3';
-import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.5.3';
-import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.5.3';
-import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.5.3';
+import {visibleCell,paintStroke} from './stitch-input.mjs?v=0.5.4';
+import {MilestoneCelebration} from './celebrations.mjs?v=0.5.4';
+import {renderCollection} from './collection.mjs?v=0.5.4';
+import {updateAchievements} from './achievements.mjs?v=0.5.4';
+import {Progress,supplementProgress} from './progress.mjs?v=0.5.4';
+import {ProjectStore,StorageConflict} from './project-store.mjs?v=0.5.4';
+import {loadLocalProject,isProjectInstalled,openProjectList,prepareOffline} from './local-boot.mjs?v=0.5.4';
+import {validateProject,sameBackupTemplate,readBackupFile,exportProject,minimapRect} from './local-project.mjs?v=0.5.4';
+import {AppError,errorText,fmt,language,localizePage,percent,rememberLanguage,t} from './i18n.mjs?v=0.5.4';
+import {recordDiagnostic,diagnosticError,progressInventory,downloadDiagnostics,fileTimestamp,releaseDiagnosticStorage} from './diagnostics.mjs?v=0.5.4';
+import {calculateSkeins,defaultSkeinSettings,fabricCounts} from './skein-calculator.mjs?v=0.5.4';
 
 const $=id=>document.getElementById(id);
 localizePage(document);
@@ -62,7 +62,7 @@ function openCollection(showId){
  if(!progress?.achievements.discovered||pointers.size||applying||$('infoDialog').open)return;
  celebrations?.dismiss();
  hideCookieNotice();
- info(t('collection'),t('collectionIntro')+'<div class="achievement-grid"></div>');
+ info(t('collection'),'<div class="achievement-grid"></div>');
  const grid=$('dialogContent').querySelector('.achievement-grid');
  renderCollection(grid,progress,unreadCookies,id=>{
   if(stale||!unreadCookies.delete(id))return;
